@@ -17,3 +17,8 @@
 - Twins (identical code at other addresses, relocations masked): match one, then write the twin with the twin's
   names and run `exact` on it too.
 - Record what you ruled out: the next attempt reads it and must not repeat it.
+- A byte-identical function whose only open point is an undeclared data address is not finished until it also
+  builds with the project's own toolchain: one double load as `ldc1` where retail has a `lwc1` pair is another
+  assembler/compiler setting, not a missing symbol.
+- A function catalogued a few words late (after padding, its prologue left out) looks like a fragment of the
+  function before it: check `boundary` and verify the whole function from its prologue, never merge it backward.

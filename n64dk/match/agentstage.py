@@ -153,6 +153,8 @@ class WorkOrder:
     dossier: list
     budget: dict
     files: list = field(default_factory=list)
+    seed: dict = field(default_factory=dict)
+    headers: list = field(default_factory=list)
 
     def render(self) -> str:
         f = self.function
@@ -173,6 +175,21 @@ class WorkOrder:
                       "A hint only: write natural C from the disassembly."]
         else:
             parts += ["No draft could be made: write the function from `./kit dis`."]
+        if self.seed:
+            s = self.seed
+            parts += ["", "## Starting point (an earlier near miss)",
+                      f"`{s['file']}` in this folder is the best earlier attempt" +
+                      (f" ({s['hunks']} hunks from the target under the first lane)" if s.get("hunks") is not None
+                       else "") + ". Start from it rather than from the draft; it is NOT a result until `./kit exact` "
+                      "says EXACT."]
+            if s.get("notes"):
+                parts += ["Recorded difference and what was ruled out:", *[f"> {x}" for x in
+                                                                          s["notes"].splitlines()[:20]]]
+        if self.headers:
+            parts += ["", "## Project headers copied into this folder",
+                      f"{', '.join(self.headers)}. A header holding inline assembly (e.g. a fixed-point multiply "
+                      "macro) gives EXACT-ASSISTED, never plain C credit: use it only when the target's code "
+                      "is that macro's fixed instruction sequence."]
         parts += ["", "## Neighbours", *self.neighbours[:60]]
         if self.dossier:
             parts += ["", "## Earlier attempts on this function (do not repeat what they ruled out)"]
@@ -222,8 +239,23 @@ def _draft_and_diagnose(ws: tools.Workspace, fn: tools.Function, folder: Path) -
     return best, code
 
 
+def _measure(ws: tools.Workspace, fn: tools.Function, path: Path) -> tuple[int | None, bytes | None]:
+    """Hunks of one source against the target under the first lane (None: does not build)."""
+    import tempfile
+    spec, _ = ws.lanes(fn)[0]
+    with tempfile.TemporaryDirectory(prefix="n64dk-order-") as tmp:
+        try:
+            got = ws.explore(fn, ws.build(path, spec, Path(tmp)), spec)
+        except Exception:  # noqa: BLE001 - a seed that does not build is still a starting point
+            return None, None
+    want = ws.target(fn)
+    return sum(1 for x, y in zip(tools._ops(want, fn.vram), tools._ops(got[:len(want)], fn.vram)) if x != y) + \
+        abs(len(want) - len(got.rstrip(b"\0"))) // 4, got
+
+
 def build_work_order(ws: tools.Workspace, fn: tools.Function, folder: Path, dossier: list | None = None,
-                     budget: Budget | None = None) -> WorkOrder:
+                     budget: Budget | None = None, seed: str | Path | None = None,
+                     seed_notes: str = "") -> WorkOrder:
     from . import causes as causemod
     from .handforms import fixmul_sites
     budget = budget or Budget()
@@ -235,7 +267,21 @@ def build_work_order(ws: tools.Workspace, fn: tools.Function, folder: Path, doss
         agrees, boundary_lines = boundary["agrees"] or fn.true_range, boundary["lines"][1:]
     except tools.ToolError as error:
         agrees, boundary_lines = True, [f"(no boundary evidence: {error})"]
+    headers = []
+    for header in ws.draft_headers():
+        shutil.copyfile(header, folder / header.name)
+        headers.append(header.name)
     draft, code = _draft_and_diagnose(ws, fn, folder)
+    seed_info = {}
+    if seed:
+        seed = Path(seed)
+        if not seed.is_file():
+            raise tools.ToolError(f"seed source not found: {seed}")
+        shutil.copyfile(seed, folder / "seed.c")
+        hunks, seed_code = _measure(ws, fn, folder / "seed.c")
+        seed_info = dict(file="seed.c", source=str(seed), hunks=hunks, notes=seed_notes or "")
+        if seed_code is not None and (draft.get("best_hunks") is None or hunks <= draft["best_hunks"]):
+            code = seed_code                                 # diagnose the closer source
     target = ws.target(fn)
     category, evidence = classify(target, code, boundary_agrees=agrees, fixmul=bool(fixmul_sites(target)))
     try:
@@ -257,7 +303,7 @@ def build_work_order(ws: tools.Workspace, fn: tools.Function, folder: Path, doss
     lessons = "\n".join(lp.read_text().splitlines()[-60:]) if lp.is_file() else ""
     return WorkOrder(dict(image=fn.image, name=fn.name, vram=fn.vram, size=fn.size, true_range=fn.true_range),
                      lane_labels, category, evidence, cause_ids, draft, boundary_lines, neighbours, playbook, lessons,
-                     list(dossier or []), asdict(budget), draft.get("files", []))
+                     list(dossier or []), asdict(budget), draft.get("files", []), seed_info, headers)
 
 
 # ---------------------------------------------------------------------- providers
@@ -377,14 +423,33 @@ def judge(ws: tools.Workspace, fn: tools.Function, folder: Path, flags: str | No
 
 def _session_overrides(folder: Path) -> tuple[str | None, str | None]:
     """The flags/lane of the agent's last exact call on final.c (an extra flag it found)."""
-    log = folder / "calls.jsonl"
-    flags = pipe = None
-    if log.is_file():
-        for line in log.read_text().splitlines():
-            entry = json.loads(line)
-            if entry["tool"] == "exact" and any(f.endswith("final.c") for f in entry["files"]):
-                flags, pipe = entry["opts"].get("flags"), entry["opts"].get("pipe")
-    return flags, pipe
+    found = session_recipes(folder)
+    return found[-1] if found else (None, None)
+
+
+def session_recipes(folder: Path) -> list[tuple[str | None, str | None]]:
+    """Every (flags, lane) the agent ran ``exact`` with on final.c or on a file whose current text
+    is final.c's (an agent often verifies b.c and then copies it to final.c), in call order."""
+    log, final = folder / "calls.jsonl", folder / "final.c"
+    out = []
+    if not (log.is_file() and final.is_file()):
+        return out
+    text = final.read_bytes()
+    for line in log.read_text().splitlines():
+        entry = json.loads(line)
+        if entry["tool"] != "exact":
+            continue
+        same = False
+        for f in entry["files"]:
+            path = Path(f) if Path(f).is_absolute() else folder / f
+            if path.name == "final.c" or (path.is_file() and path.read_bytes() == text):
+                same = True
+        if same:
+            rec = (entry["opts"].get("flags"), entry["opts"].get("pipe"))
+            if rec in out:
+                out.remove(rec)
+            out.append(rec)
+    return out
 
 
 def _tried(folder: Path) -> tuple[int, list[str]]:
@@ -401,8 +466,11 @@ def _tried(folder: Path) -> tuple[int, list[str]]:
 
 
 def run_stage(ws: tools.Workspace, functions: list[tools.Function], provider, budget: Budget | None = None,
-              emit=None, clock=time.monotonic) -> dict:
-    """Work every function until the strict verifier accepts it or its budget is spent."""
+              emit=None, clock=time.monotonic, seeds: dict | None = None) -> dict:
+    """Work every function until the strict verifier accepts it or its budget is spent.
+    ``seeds``: {function key: (source path, notes)}: an earlier near miss each work order starts from
+    (a later attempt starts from the stage's own best near miss when that exists)."""
+    seeds = seeds or {}
     from .. import safety
     budget = budget or Budget()
     root = ws.state / "stage"
@@ -428,7 +496,12 @@ def run_stage(ws: tools.Workspace, functions: list[tools.Function], provider, bu
             folder = home / f"attempt-{number}"
             if folder.exists():                              # an interrupted attempt: start it again cleanly
                 folder = home / f"attempt-{number}-{int(time.time())}"
-            order = build_work_order(ws, fn, folder, dossier["attempts"], budget)
+            seed, notes = seeds.get(fn.key, (None, ""))
+            own = root / "near" / f"{fn.key}.c"
+            if dossier["attempts"] and own.is_file():
+                seed, notes = own, (notes + "\n" if notes else "") + "(the previous attempt's final.c)"
+            with tools.tool_lock(ws):                         # the stage's own builds: lock per step only
+                order = build_work_order(ws, fn, folder, dossier["attempts"], budget, seed, notes)
             session = dict(project=str(ws.root), state=str(ws.state), image=fn.image, key=f"{fn.vram:08X}",
                            vram=fn.vram, size=fn.size, true_range=fn.true_range, tool_calls=budget.tool_calls)
             (folder / tools.SESSION).write_text(json.dumps(session, indent=1))
@@ -446,8 +519,16 @@ def run_stage(ws: tools.Workspace, functions: list[tools.Function], provider, bu
                 break
             summary["sessions"] += 1
             (folder / "transcript.txt").write_text(outcome.get("transcript") or "")
-            flags, pipe = _session_overrides(folder)
-            verdict = judge(ws, fn, folder, flags, pipe)
+            verdict = None
+            for flags, pipe in [*reversed(session_recipes(folder)), (None, None)]:
+                with tools.tool_lock(ws):
+                    got = judge(ws, fn, folder, flags, pipe)   # each one strict; the first accepted wins
+                if verdict is None or got["status"] in ("exact", "assisted") or \
+                        (verdict["status"] not in ("exact", "assisted") and (got.get("hunks") or 1 << 30) <
+                         (verdict.get("hunks") or 1 << 30)):
+                    verdict = got
+                if verdict["status"] == "exact":
+                    break
             calls, tried = _tried(folder)
             lesson_file = folder / "LESSON.md"
             lesson = lesson_file.read_text().strip().splitlines()[0] if lesson_file.is_file() and \
@@ -484,3 +565,42 @@ def run_stage(ws: tools.Workspace, functions: list[tools.Function], provider, bu
         summary["rows"].append(dict(function=fn.key, status=status, attempts=len(dossier["attempts"])))
     (root / "summary.json").write_text(json.dumps(summary, indent=1, default=str))
     return summary
+
+
+# ---------------------------------------------------------------------- work from a finished run
+
+RUN_OPEN = ("near", "open", "does-not-build", "needs-tu")
+
+
+def run_queue(run, statuses=RUN_OPEN, part: int | None = None, parts: int = 1, limit: int | None = None) -> list[dict]:
+    """The unsettled cases of a finished ``decompile-run`` as stage rows: image, vram, size, the run's
+    best draft as the seed (``state/sources/<best_digest>.c``) and the run's diagnosis as its notes.
+    Near misses first, then by size.  ``part`` of ``parts``: the cases with (vram / 4) % parts == part,
+    so several stage processes (or machines) share one run without overlap."""
+    import sqlite3
+    run = Path(run)
+    db = run / "state" / "cases.sqlite"
+    if not db.is_file():
+        raise tools.ToolError(f"{run} has no case store (state/cases.sqlite): not a finished decompile-run")
+    rows = []
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        for status, payload in con.execute("select status, payload from cases"):
+            if status not in statuses:
+                continue
+            c = json.loads(payload)
+            vram = int(str(c.get("vram")), 16) if isinstance(c.get("vram"), str) else int(c.get("vram") or 0)
+            if not vram or (part is not None and (vram // 4) % max(1, parts) != part):
+                continue
+            seed = run / "state" / "sources" / f"{c.get('best_digest')}.c"
+            causes = c.get("causes") or []
+            notes = "; ".join(f"{k.get('cause')}: {k.get('meaning', '')}" + (f" (hint: {k['next']})" if k.get("next") else "")
+                              for k in causes[:2])
+            rows.append(dict(image=c.get("image") or "main", vram=vram, size=int(c.get("size") or 0), status=status,
+                             seed=str(seed) if seed.is_file() else None,
+                             notes=(f"the run: {status}, best score {c.get('best_score')}, recipe {c.get('recipe')}. "
+                                    f"Diagnosis: {notes}")[:2000]))
+    finally:
+        con.close()
+    rows.sort(key=lambda r: (r["status"] != "near", r["size"], r["vram"]))
+    return rows[:limit] if limit else rows

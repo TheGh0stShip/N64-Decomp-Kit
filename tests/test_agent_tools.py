@@ -305,3 +305,281 @@ class StageLoopTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(_kmc_ready(), "KMC GCC toolchain not configured (N64DK_TOOLCHAIN)")
+class SeedAndBoundaryConfigTests(unittest.TestCase):
+    """ks: work orders start from an earlier near miss; [agent] boundaries gives true sizes."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="n64dk-agent-seed-")
+        self.root = Path(self.tmp.name) / "proj"
+        self.sizes = make_project(self.root)
+        self.seed = self.root / "near_mix.c"
+        self.seed.write_text(WRONG)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_configured_true_boundary_gives_the_size(self):
+        (self.root / "true.tsv").write_text(f"image\tstart\tsize\nmain\t0x{MIX_AT + 4:08X}\t8\n")
+        with (self.root / "n64dk.toml").open("a") as f:
+            f.write('\n[agent]\nboundaries = "true.tsv"\n')
+        fn = tools.Workspace(self.root).lookup("main", f"{MIX_AT + 4:08X}")
+        self.assertEqual((fn.size, fn.true_range), (8, True))
+        self.assertFalse(tools.Workspace(self.root).lookup("main", "mix").true_range)
+
+    def test_missing_boundaries_file_is_an_error_not_silence(self):
+        with (self.root / "n64dk.toml").open("a") as f:
+            f.write('\n[agent]\nboundaries = "nope.tsv"\n')
+        with self.assertRaises(tools.ToolError):
+            tools.Workspace(self.root).lookup("main", f"{MIX_AT:08X}")
+
+    def test_work_order_carries_the_seed_and_its_notes(self):
+        ws = tools.Workspace(self.root)
+        fn = ws.lookup("main", "mix")
+        folder = Path(self.tmp.name) / "order"
+        order = stage.build_work_order(ws, fn, folder, seed=self.seed, seed_notes="@10 mult operands swapped")
+        text = order.render()
+        self.assertEqual((folder / "seed.c").read_text(), WRONG)
+        self.assertIn("Starting point", text)
+        self.assertIn("@10 mult operands swapped", text)
+        self.assertIn("NOT a result", text)
+
+    def test_stage_list_rows_pass_seeds_to_the_order(self):
+        from n64dk.commands import agent as cmd
+        lst = self.root / "list.tsv"
+        lst.write_text(f"main\tmix\t\t{self.seed}\tline one\\nline two\n")
+        ws = tools.Workspace(self.root)
+        args = type("A", (), dict(function=None, list=str(lst), remaining=None))()
+        seeds = {}
+        fns = cmd._functions(ws, args, seeds)
+        self.assertEqual([f.name for f in fns], ["mix"])
+        self.assertEqual(seeds[fns[0].key], (str(self.seed), "line one\nline two"))
+        summary = stage.run_stage(ws, fns, stage.DryRunProvider({"*": [{"write": "final.c", "content": WRONG}]}),
+                                  stage.Budget(attempts=1, seconds=600, tool_calls=5), seeds=seeds)
+        self.assertEqual(summary["near"], 1)
+        orders = list((ws.state / "stage" / fns[0].key).glob("attempt-*/ORDER.md"))
+        self.assertIn("line two", orders[0].read_text())
+
+    def test_macro_header_on_the_include_path_is_assisted_not_plain_c(self):
+        # a header found through -Iinclude (not the file's own folder), reached through a nested include
+        (self.root / "include").mkdir(exist_ok=True)
+        (self.root / "include" / "fixm.h").write_text("#define FM() __asm__ volatile(\"\")\n")
+        (self.root / "include" / "outer.h").write_text('#include "fixm.h"\n')
+        work = self.root / "w2"
+        work.mkdir()
+        src = work / "uses_header.c"
+        src.write_text('#include "outer.h"\n' + TARGET)
+        res = tools.run_tool(tools.Workspace(self.root), "exact", "main", "mix", [src])["results"]
+        self.assertEqual((res[0]["accepted"], res[0]["assisted"]), (False, True))
+
+    def test_draft_headers_are_copied_into_the_folder_and_drafts_keep_the_prelude(self):
+        (self.root / "include").mkdir(exist_ok=True)
+        (self.root / "include" / "fixm.h").write_text("#define FM() __asm__ volatile(\"\")\n")
+        with (self.root / "n64dk.toml").open("a") as f:
+            f.write('\n[agent]\ndraft_headers = ["include/fixm.h"]\n')
+        ws = tools.Workspace(self.root)
+        fn = ws.lookup("main", "mix")
+        folder = Path(self.tmp.name) / "order_h"
+        order = stage.build_work_order(ws, fn, folder)
+        self.assertTrue((folder / "fixm.h").is_file())
+        self.assertIn("fixm.h", order.render())
+        self.assertIn("EXACT-ASSISTED", order.render())
+        for draft in order.draft.get("files") or []:
+            text = Path(draft).read_text()
+            self.assertNotIn('#include "fixm.h"', text)
+            self.assertEqual(order.draft["best_status"], "builds", order.draft)
+
+    def test_exact_recipe_of_a_copied_file_is_used_for_final(self):
+        # the agent verifies b.c under its own flags, then copies it to final.c: the stage must judge final.c
+        # under that recipe too (strictly), not only under the default
+        toml = self.root / "n64dk.toml"
+        toml.write_text(toml.read_text().replace(f'flags = "{FLAGS}"', 'flags = "-O0 -G0 -mips3 -mgp32 -mfp32"'))
+        ws = tools.Workspace(self.root)
+        fn = ws.lookup("main", "mix")
+        steps = [{"write": "b.c", "content": TARGET}, {"tool": "exact", "files": ["b.c"], "opts": {"flags": FLAGS}},
+                 {"write": "final.c", "content": TARGET}]
+        summary = stage.run_stage(ws, [fn], stage.DryRunProvider({"*": steps}),
+                                  stage.Budget(attempts=1, seconds=600, tool_calls=5))
+        self.assertEqual(summary["exact"], 1, summary)
+        # a different final.c does not inherit b.c's recipe
+        fn2 = fn
+        tools.Workspace(self.root)
+        steps2 = [{"write": "b.c", "content": TARGET}, {"tool": "exact", "files": ["b.c"], "opts": {"flags": FLAGS}},
+                  {"write": "final.c", "content": TARGET + "\n/* other */\n"}]
+        st2 = Path(self.tmp.name) / "state2"
+        summary2 = stage.run_stage(tools.Workspace(self.root, st2), [fn2], stage.DryRunProvider({"*": steps2}),
+                                   stage.Budget(attempts=1, seconds=600, tool_calls=5))
+        self.assertEqual(summary2["exact"], 0, summary2)
+
+
+@unittest.skipUnless(_kmc_ready(), "KMC GCC toolchain not configured (N64DK_TOOLCHAIN)")
+class ToolLockTests(unittest.TestCase):
+    """ks: the model session never holds the machine lock; each building tool call holds it briefly."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="n64dk-agent-lock-")
+        self.root = Path(self.tmp.name) / "proj"
+        make_project(self.root)
+        self.lock = Path(self.tmp.name) / "machine.lock"
+        with (self.root / "n64dk.toml").open("a") as f:
+            f.write(f'\n[agent]\ntool_lock = "{self.lock}"\n')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _held(self) -> bool:
+        import fcntl
+        with self.lock.open("a+") as h:
+            try:
+                fcntl.flock(h, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            fcntl.flock(h, fcntl.LOCK_UN)
+            return False
+
+    def test_session_does_not_hold_the_lock_but_tool_calls_do(self):
+        import os as _os
+        seen = {}
+        test = self
+        real_try = tools.DISPATCH["try"]
+
+        def spying_try(ws, fn, files, opts):
+            seen["during_try"] = test._held()
+            return real_try(ws, fn, files, opts)
+
+        class Provider:
+            identity = {"provider": "test"}
+
+            def run(self, prompt, workdir, timeout):
+                seen["during_session"] = test._held()
+                (Path(workdir) / "final.c").write_text(TARGET)
+                tools.session_call(Path(workdir) / tools.SESSION, "try", [str(Path(workdir) / "final.c")])
+                seen["after_try"] = test._held()
+                return dict(transcript="", seconds=0.1, error=None)
+
+        _os.environ.pop("N64DK_AGENT_TOOL_LOCK", None)
+        tools.DISPATCH["try"] = spying_try
+        try:
+            ws = tools.Workspace(self.root)
+            summary = stage.run_stage(ws, [ws.lookup("main", "mix")], Provider(),
+                                      stage.Budget(attempts=1, seconds=600, tool_calls=5))
+        finally:
+            tools.DISPATCH["try"] = real_try
+        self.assertEqual(seen, {"during_session": False, "during_try": True, "after_try": False})
+        self.assertEqual(summary["exact"], 1)
+        self.assertFalse(self._held())
+
+
+class SurveyKindRecipeTests(unittest.TestCase):
+    """A function the survey labelled ``# O0`` defaults to -O0 (the title's recipe is -O2)."""
+
+    def test_o0_kind_comment_sets_the_default_level(self):
+        import tempfile
+        from n64dk.match import agenttools as tools
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "game.bin").write_bytes(bytes(0x400))
+            (root / "functions.toml").write_text(
+                "[[section]]\nname = \".main\"\nvram = 0x80000000\nsize = 0x400\nfunctions = [\n"
+                "    { name = \"a\", vram = 0x80000100, size = 0x40 }, # O0\n"
+                "    { name = \"b\", vram = 0x80000200, size = 0x40 }, # leaf\n]\n")
+            (root / "n64dk.toml").write_text(
+                "[images.main]\npath = \"game.bin\"\nvram_delta = 0x80000000\ncatalogue = \"functions.toml\"\n\n"
+                "[run]\npipeline = \"kmc+asn64\"\nflags = \"-O2 -G0 -mips3 -mgp32 -mfp32\"\n")
+            ws = tools.Workspace(root)
+            self.assertEqual(ws.default_recipe("main", 0x80000100), ("kmc+asn64", "-O0 -G0 -mips3 -mgp32 -mfp32"))
+            self.assertEqual(ws.default_recipe("main", 0x80000200), ("kmc+asn64", "-O2 -G0 -mips3 -mgp32 -mfp32"))
+
+
+class BuildHostTests(unittest.TestCase):
+    """[agent.build_host]: Workspace.build compiles on the host; never forwarded again there."""
+
+    def _ws(self, root: Path, host: bool):
+        from n64dk.match import agenttools as tools
+        (root / "game.bin").write_bytes(bytes(0x100))
+        (root / "n64dk.toml").write_text(
+            "[images.main]\npath = \"game.bin\"\nvram_delta = 0x80000000\n\n"
+            "[run]\npipeline = \"kmc+asn64\"\nflags = \"-O2\"\n\n"
+            "[agent]\ntool_lock = \"" + str(root / "lock") + "\"\n" +
+            ("\n[agent.build_host]\nhost = \"buildbox\"\nrunner = \"job.sh x 1G 60\"\n" if host else ""))
+        return tools.Workspace(root)
+
+    def test_configured_and_the_hosts_own_build_stays_local(self):
+        import os
+        import tempfile
+        from unittest import mock
+        from n64dk.match import agentremote
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = self._ws(Path(tmp), host=True)
+            self.assertEqual(agentremote.configured(ws.agent)["host"], "buildbox")
+            with mock.patch.dict(os.environ, {agentremote.LOCAL: "1"}):
+                self.assertIsNone(agentremote.configured(ws.agent))
+            self.assertIsNone(agentremote.configured(self._ws(Path(tmp) / "b", host=False).agent)
+                              if (Path(tmp) / "b").mkdir() is None else None)
+
+    def test_build_goes_to_the_host_and_skips_the_local_lock(self):
+        import tempfile
+        from unittest import mock
+        from n64dk.match import agentremote, agenttools as tools
+        from n64dk.match.pipeline import BuildSpec
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = self._ws(Path(tmp), host=True)
+            with mock.patch.object(agentremote, "remote_build", return_value=Path(tmp) / "x.o") as rb, \
+                    mock.patch("n64dk.elf.Elf.load", return_value="elf"):
+                self.assertEqual(ws.build(Path(tmp) / "a.c", BuildSpec("kmc+asn64", ["-O0"]), Path(tmp) / "w"), "elf")
+            self.assertEqual(rb.call_args[0][0]["host"], "buildbox")
+            import contextlib
+            self.assertIsInstance(tools.tool_lock(ws), contextlib.nullcontext)
+
+    def test_remote_main_reports_a_build_error_on_its_marked_line(self):
+        import base64
+        import io
+        import json
+        import tempfile
+        from contextlib import redirect_stdout
+        from unittest import mock
+        from n64dk.match import agentremote
+        with tempfile.TemporaryDirectory() as tmp:
+            job = base64.b64encode(json.dumps(dict(project=tmp, source=str(Path(tmp) / "a.c"),
+                                                   spec=dict(pipeline="kmc+asn64", flags=["-O0"]))).encode()).decode()
+            out = io.StringIO()
+            with mock.patch("n64dk.match.pipeline.build", side_effect=RuntimeError("cc1: parse error")), \
+                    mock.patch("n64dk.match.toolchain.load_config", return_value=None), redirect_stdout(out):
+                agentremote._main([job])
+            line = [x for x in out.getvalue().splitlines() if x.startswith(agentremote.MARK)][-1]
+            self.assertIn("parse error", json.loads(line[len(agentremote.MARK):])["error"])
+
+
+class RunQueueTests(unittest.TestCase):
+    """agent-stage --from-run: unsettled cases of a run, near first, seeded with the run's best draft."""
+
+    def test_queue_order_seed_notes_and_partitions(self):
+        import json
+        import sqlite3
+        import tempfile
+        from n64dk.match import agentstage as stage
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            (run / "state" / "sources").mkdir(parents=True)
+            (run / "state" / "sources" / "d1.c").write_text("void f(void) {}\n")
+            con = sqlite3.connect(run / "state" / "cases.sqlite")
+            con.execute("create table cases (case_id text, target_digest text, status text, top_cause text, size int,"
+                        " payload text, updated_ns int)")
+            for vram, status, size, digest in ((0x80001000, "open", 0x40, "d0"), (0x80001100, "near", 0x80, "d1"),
+                                               (0x80001200, "exact", 0x10, "d2"), (0x80001300, "open", 0x10, "d3")):
+                payload = dict(image="main", vram=f"0x{vram:08X}", size=size, best_digest=digest, best_score=3,
+                               recipe="kmc+asn64 -O0", causes=[{"cause": "register.permutation", "meaning": "swap",
+                                                                "next": "reorder"}])
+                con.execute("insert into cases values (?,?,?,?,?,?,?)",
+                            (f"main:{vram:08X}:C", "t", status, "x", size, json.dumps(payload), 0))
+            con.commit()
+            con.close()
+            q = stage.run_queue(run)
+            self.assertEqual([r["vram"] for r in q], [0x80001100, 0x80001300, 0x80001000])   # near first, then size
+            self.assertTrue(q[0]["seed"].endswith("d1.c"))
+            self.assertIsNone(q[1]["seed"])                                                  # no draft file
+            self.assertIn("register.permutation", q[0]["notes"])
+            parts = [stage.run_queue(run, part=i, parts=2) for i in range(2)]
+            self.assertEqual(sorted(r["vram"] for p in parts for r in p), sorted(r["vram"] for r in q))

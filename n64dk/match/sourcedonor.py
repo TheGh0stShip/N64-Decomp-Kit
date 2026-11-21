@@ -60,8 +60,12 @@ COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 class Tree:
     """The C and header files of a source tree, and what their ``#include`` lines mean."""
 
-    def __init__(self, root: str | Path):
+    def __init__(self, root: str | Path, extra_includes: list[str | Path] | None = None):
         self.root = Path(root).resolve()
+        # header directories outside the tree (``--include``): a per-function source tree often
+        # includes headers it does not ship (the SDK's, or the project's shared types.h); a stand-in
+        # for those is empty, which turns every unit that uses one of their types into a parse error
+        self.extra_includes: list[Path] = [Path(path).resolve() for path in (extra_includes or [])]
         self.units: list[str] = []
         self.by_name: dict[str, list[str]] = {}
         self._text: dict[str, str] = {}
@@ -146,7 +150,7 @@ class Tree:
         """Walk every unit's includes (which fixes the search directories) and return them."""
         for unit in self.units:
             self.closure(unit)
-        return [self.root / root if root else self.root for root in self.roots]
+        return [*(self.root / root if root else self.root for root in self.roots), *self.extra_includes]
 
     def tested(self, relative: str) -> set[str]:
         """Names the preprocessor conditions of ``relative`` test."""

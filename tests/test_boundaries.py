@@ -362,3 +362,27 @@ class EmptyCatalogueTest(unittest.TestCase):
             path.write_text("title = 'x'\n")
             with self.assertRaises(ValueError):
                 b.catalogue_format(path)
+
+
+class LateStartTest(unittest.TestCase):
+    """The catalogue starts a function two words past its prologue (behind one padding word): the
+    fragment's start moves back to the prologue; it is not merged into the closed function before it
+    (Jeopardy! func_8000C998, catalogued at 0x8000C9A0)."""
+
+    def test_start_moves_back_over_padding_to_the_prologue(self):
+        X = [addiu(SP, SP, -0x18), sw(RA, 0x14), jal(BASE + 0x200), NOP, lw(RA, 0x14), JR_RA,
+             addiu(SP, SP, 0x18)]                                           # closed; delay slot is a real insn
+        Y = [NOP,                                                           # padding at 0x101C
+             addiu(SP, SP, -0x20), sw(RA, 0x1C),                            # prologue at 0x1020 (uncatalogued)
+             jal(BASE + 0x200), NOP, lw(RA, 0x1C), JR_RA, addiu(SP, SP, 0x20)]
+        Z = [JR_RA, NOP]
+        img = image({BASE: X, BASE + 0x1C: Y, BASE + 0x200: Z, BASE + 0x300: [jal(BASE), NOP, jal(BASE + 0x20), NOP]})
+        cat = [("func_X", BASE, 0x1C), ("func_Y", BASE + 0x28, 0x14), ("func_Z", BASE + 0x200, 0x8)]
+        ops = b.solve(img, cat)
+        self.assertFalse([o for o in ops if o["kind"] == "merge"], kinds(ops))
+        ext = [o for o in ops if o["kind"] == "extend" and o.get("start_moved_from")]
+        self.assertTrue(ext, kinds(ops))
+        self.assertEqual(ext[0]["insert"], [{"name": "func_80001020", "vram": "0x80001020", "size": "0x0000001C"}])
+        self.assertGreaterEqual(ext[0]["confidence"], 0.9)
+        new, applied, _ = b.apply(cat, ops)
+        self.assertIn(("func_80001020", BASE + 0x20, 0x1C), new)

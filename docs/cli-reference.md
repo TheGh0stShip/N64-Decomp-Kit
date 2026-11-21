@@ -230,7 +230,7 @@ n64dk agent-order [--project PROJECT] [--state STATE] --image IMAGE --function F
 Model stage: an agent loop per unresolved function, accepted only by strict verification
 
 ```text
-n64dk agent-stage [--project PROJECT] [--state STATE] [--function FUNCTION] [--list LIST] [--remaining REMAINING] [--provider {command,dry-run,none}] [--transcript TRANSCRIPT] [--attempts ATTEMPTS] [--seconds SECONDS] [--tool-calls TOOL_CALLS] [--total-seconds TOTAL_SECONDS]
+n64dk agent-stage [--project PROJECT] [--state STATE] [--function FUNCTION] [--list LIST] [--remaining REMAINING] [--from-run RUN] [--part I/N] [--limit LIMIT] [--provider {command,dry-run,none}] [--transcript TRANSCRIPT] [--attempts ATTEMPTS] [--seconds SECONDS] [--tool-calls TOOL_CALLS] [--total-seconds TOTAL_SECONDS]
 ```
 
 | argument | value | required | default | description |
@@ -238,8 +238,11 @@ n64dk agent-stage [--project PROJECT] [--state STATE] [--function FUNCTION] [--l
 | `--project` | `PROJECT` |  | `'.'` |  |
 | `--state` | `STATE` |  |  |  |
 | `--function` | `FUNCTION` |  |  | IMAGE:ADDR[:SIZE] (repeatable) |
-| `--list` | `LIST` |  |  | TSV: image, address, [true size] |
+| `--list` | `LIST` |  |  | TSV: image, address, [true size], [seed source], [notes; \n for newlines] |
 | `--remaining` | `REMAINING` |  |  | take this many remaining functions from the inventory |
+| `--from-run` | `RUN` |  |  | the unsettled functions of a finished decompile-run, near misses first, each seeded with the run's best draft and its diagnosis |
+| `--part` | `I/N` |  |  | with --from-run: only the functions with (vram/4) % N == I, so several stage processes share one run without overlap |
+| `--limit` | `LIMIT` |  |  | with --from-run: at most this many functions |
 | `--provider` | `{command,dry-run,none}` |  |  | default: the configured command |
 | `--transcript` | `TRANSCRIPT` |  |  | dry-run: recorded transcript JSON |
 | `--attempts` | `ATTEMPTS` |  | `2` |  |
@@ -2748,7 +2751,7 @@ n64dk source-audit paths [paths ...] [--show SHOW]
 Describe any C source tree as a donor for decompile-run --donors: its units, include directories, each unit's recipe and its configuration macros are found by building and comparing with the target, not read from its build files
 
 ```text
-n64dk source-donor --source SOURCE --project PROJECT --out OUT [--run RUN] [--recipe 'PIPELINE FLAGS'] [--define NAME] [--max-macros MAX_MACROS] [--name NAME] [--min-shared N] [--units {split,whole,both}] [--whole-units] [--prepare-command SHELL] [--keep-work] [--toolchain-dir TOOLCHAIN_DIR] [--jobs JOBS] [--wait-for-lock] [--force-resources]
+n64dk source-donor --source SOURCE --project PROJECT --out OUT [--run RUN] [--recipe 'PIPELINE FLAGS'] [--define NAME] [--max-macros MAX_MACROS] [--name NAME] [--min-shared N] [--units {split,whole,both}] [--whole-units] [--include DIR] [--prepare-command SHELL] [--keep-work] [--toolchain-dir TOOLCHAIN_DIR] [--jobs JOBS] [--wait-for-lock] [--force-resources]
 ```
 
 | argument | value | required | default | description |
@@ -2764,6 +2767,7 @@ n64dk source-donor --source SOURCE --project PROJECT --out OUT [--run RUN] [--re
 | `--min-shared` | `N` |  |  | functions of the title the tree must give to be taken as a donor (default 8); lower it for a small tree whose recipe you state with --recipe |
 | `--units` | `{split,whole,both}` |  | `'split'` | donor units: one per function (split, the default), the tree's own units (whole), or both as two donors (a function is then taken from whichever verifies) |
 | `--whole-units` |  |  |  | keep the tree's own units as the donor's units (a unit is then taken only when all of it stands in the title, and its data comes with it); the default is one unit per function |
+| `--include` | `DIR` |  |  | a header directory outside the tree (repeatable), searched after the tree's own: for trees whose sources include headers they do not ship (the SDK's, a shared types.h); without it such headers get empty stand-ins and those units fail |
 | `--prepare-command` | `SHELL` |  |  | run this in a copy of the tree before reading it (for headers the tree's own build generates, e.g. 'make NOEXTRACT=1 build/us/include/text_strings.h'); the tree is never written. Without it, missing generated files get stand-ins and functions that need them are refused by verification |
 | `--keep-work` |  |  |  | keep the calibration's probe images |
 | `--toolchain-dir` | `TOOLCHAIN_DIR` |  |  | toolchain root (default: N64DK_TOOLCHAIN) |

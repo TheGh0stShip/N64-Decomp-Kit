@@ -394,6 +394,32 @@ def solve(image: Image, catalogue: list[Row], also: list[Image] = (), verified: 
         if not chain:
             k += 1
             continue
+        first = chain[0]
+        if first.vram > owner.end and not _closed(owner.flow):
+            # The row before is a closed body, and between its end and this fragment lie alignment padding
+            # and then a frame being opened: the catalogue cut the function a few words late (its prologue
+            # left uncatalogued).  The fragment is the rest of that function, not part of the one before:
+            # move its start back to the prologue rather than merging it (Jeopardy! func_8000C998: jr ra
+            # and its delay slot, one padding word, then addiu sp,sp,-N; the row started 8 bytes later).
+            p = owner.end
+            while p < first.vram and image.word(p) == 0:
+                p += 4
+            word = image.word(p) if p < first.vram else None
+            if word is not None and word >> 16 == 0x27BD and word & 0x8000:
+                k_call = bisect.bisect_left(call_targets, p + 4)
+                called_inside = k_call < len(call_targets) and call_targets[k_call] < first.end
+                whole = image.flow(p, first.end - p)
+                if not called_inside and not _closed(whole) and flowmod.entry_evidence(whole)["complete"]:
+                    why = (f"{owner.name} ends closed at {hx(owner.end)}; {hx(p) if p == owner.end else hx(owner.end) + '..' + hx(p) + ' is padding, then'} "
+                           f"a frame opens at {hx(p)}; {hx(p)}..{hx(first.end)} is a closed body with complete "
+                           f"entry evidence and nothing calls into it")
+                    released = [(owner.end, p - owner.end, "padding")] if p > owner.end else []
+                    ops.append(_op("extend", 0.95, [f"{first.name} at {hx(first.vram)}: " + "; ".join(
+                        (first.strong_interior or first.start_problems)[:2]), why], [first.row],
+                        [(name(p), p, first.end - p)], released, start_moved_from=hx(first.vram), certain=why))
+                    consumed.add(first.vram)
+                    k = facts.index(first) + 1
+                    continue
         if len(chain) == 1 and chain[0].size > 8 and not _closed(owner.flow):
             # One word that nothing executes in front of a function: the body before it is closed, nothing
             # refers to the word, and what follows it opens a frame and is a closed body with complete entry

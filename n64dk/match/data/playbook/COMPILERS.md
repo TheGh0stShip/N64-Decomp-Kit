@@ -54,3 +54,7 @@ IDO 5.3 / 7.1 (libultra and IDO-built titles).
   of hand-written code there.
 - Public SDK sources (libultra) are the best draft when the function is a library routine: compile them with
   the library's recipe before writing anything.
+- IDO -O1/-O2: which variables get saved registers ($s0..) follows declaration order and the result type: when the
+  saved registers come out permuted, reorder the declarations or fix the declared result type before anything else.
+  A plain `register` storage class is ordinary C and allowed; `register ... asm("$n")` is not plain C.
+- SDK-style library code built with IDO is often -O1 (not the title's -O2): try the level before rewriting.

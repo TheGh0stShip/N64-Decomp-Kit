@@ -151,20 +151,66 @@ def load_registry(project) -> dict[str, ImageSpec]:
     return out
 
 
+ROM_SUFFIXES = (".z64", ".n64", ".v64")
+
+
+def recorded_rom_sha1(project) -> str | None:
+    """The SHA-1 decompile-init recorded for the project's ROM (survey/blind.json), or None."""
+    import json
+    path = Path(project) / "survey" / "blind.json"
+    try:
+        return json.loads(path.read_text()).get("sha1") if path.is_file() else None
+    except (ValueError, OSError):
+        return None
+
+
+def find_rom(project, sha1: str, limit: int = 400) -> Path | None:
+    """A ROM file with ``sha1`` in the directories of ``N64DK_ROM_DIRS`` (os.pathsep-separated), the
+    project's folder and its parent.  A project moved to another machine keeps ``baserom.z64`` as a
+    link to the first machine's path; the ROM is found again by its content, never by its name."""
+    import hashlib
+    import os
+    dirs = [Path(d).expanduser() for d in os.environ.get("N64DK_ROM_DIRS", "").split(os.pathsep) if d]
+    dirs += [Path(project), Path(project).parent]
+    seen = 0
+    for folder in dirs:
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.iterdir()):
+            if path.suffix.lower() not in ROM_SUFFIXES or not path.is_file():
+                continue
+            seen += 1
+            if seen > limit:
+                return None
+            if path.stat().st_size > 64 << 20:
+                continue
+            if hashlib.sha1(path.read_bytes()).hexdigest() == sha1.lower():
+                return path
+    return None
+
+
+def _present(spec: ImageSpec, project) -> ImageSpec:
+    if spec.path.is_file():
+        return spec
+    sha1 = recorded_rom_sha1(project)
+    found = find_rom(project, sha1) if sha1 and spec.path.suffix.lower() in ROM_SUFFIXES else None
+    if found is not None:
+        import dataclasses
+        return dataclasses.replace(spec, path=found)
+    hint = (f"; no ROM with the project's SHA-1 {sha1} was found in N64DK_ROM_DIRS or next to the project"
+            if sha1 else "")
+    raise ImageError(f"configured image is missing: {spec.path.resolve()}{hint}")
+
+
 def resolve(project, name: str) -> ImageSpec:
     registry = load_registry(project)
     if name in registry:
-        spec = registry[name]
-        if not spec.path.is_file():
-            raise ImageError(f"configured image is missing: {spec.path.resolve()}")
-        return spec
+        return _present(registry[name], project)
     normalized = name.replace("_", "").replace("-", "").lower()
     hits = [spec for key, spec in registry.items()
             if name in spec.aliases or key.replace("_", "").replace("-", "").lower() == normalized]
     if len(hits) == 1:
-        if not hits[0].path.is_file():
-            raise ImageError(f"configured image is missing: {hits[0].path.resolve()}")
-        return hits[0]
+        return _present(hits[0], project)
     if len(hits) > 1:
         raise ImageError(f"image alias {name!r} is ambiguous: " + ", ".join(sorted(s.name for s in hits)))
     known = sorted([*registry, *(f"{a} (alias of {s.name})" for s in registry.values() for a in s.aliases)])

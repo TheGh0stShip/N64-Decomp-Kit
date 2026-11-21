@@ -37,3 +37,27 @@ class OneEntryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PaddingAfterReturnTest(unittest.TestCase):
+    """jr ra with a real delay-slot instruction, then an alignment word, then the next function's
+    prologue: the predecessor does not fall through (Jeopardy! func_8000C998)."""
+
+    WORDS = [0x27BDFFE8, 0xAFBF0014, 0x8FBF0014, 0x03E00008, 0x27BD0018,   # prev: ... jr ra ; addiu sp,sp,0x18
+             0x00000000,                                                  # alignment padding
+             0x27BDFFE8, 0x03E00008, 0x27BD0018]                          # next: addiu sp ; jr ra ; addiu sp
+
+    def test_flowcmd_predecessor_padded_to_the_entry_returns(self):
+        data = struct.pack(f">{len(self.WORDS)}I", *self.WORDS)
+        functions = [("prev", BASE, 24), ("next", BASE + 24, 12)]      # prev's size includes the padding
+        found = flowcmd._one_entry("next", functions, {BASE, BASE + 24}, data, BASE)
+        self.assertFalse(found["predecessor_fallthrough"])
+
+    def test_layout_entry_evidence_walks_padding_to_the_delay_slot(self):
+        from types import SimpleNamespace
+        from n64dk.match import layout
+        data = struct.pack(f">{len(self.WORDS)}I", *self.WORDS)
+        lay = SimpleNamespace(rom=24, function_vram=BASE + 24, function_size=12, section_vram=BASE, section_size=len(data))
+        found = layout._entry_evidence(data, lay)
+        self.assertFalse(found["predecessor_fallthrough"])
+        self.assertNotIn("predecessor_fallthrough", found["reason_codes"])

@@ -63,7 +63,7 @@ def import_tree(source: Path, project: Path, out: Path, recipes: list[str], tool
                 name: str | None = None, jobs: int = 4, defines: list[str] | None = None,
                 max_macros: int = 48, keep_work: bool = False, emit=None, by_function: bool = True,
                 prepare_command: str | None = None, whole_units_too: bool = False,
-                min_shared: int | None = None) -> dict:
+                min_shared: int | None = None, include_dirs: list[str] | None = None) -> dict:
     """Describe ``source`` as a donor of the title surveyed in ``project``.  Writes
     ``out/donors.toml`` when the tree gives the title anything and returns the measurements.
 
@@ -88,7 +88,7 @@ def import_tree(source: Path, project: Path, out: Path, recipes: list[str], tool
     if prepare_command:
         read_from = out / name / "prepared_tree"
         prepared = sourcedonor.prepared_copy(source, read_from, prepare_command)
-    tree = sourcedonor.Tree(read_from)
+    tree = sourcedonor.Tree(read_from, extra_includes=include_dirs)
     objects = out / name / "objects"
     cached_before = len(list(objects.glob("*.o"))) if objects.is_dir() else 0
     report = {"source": str(source), "name": name, "candidate_recipes": recipes, "units_in_tree": len(tree.units),
@@ -181,7 +181,8 @@ def _source_donor(args):
                        name=args.name, jobs=args.jobs, defines=args.define, max_macros=args.max_macros,
                        keep_work=args.keep_work, emit=emit, by_function=args.units != "whole" and not args.whole_units,
                        prepare_command=args.prepare_command, whole_units_too=args.units == "both",
-                       min_shared=getattr(args, "min_shared", None))
+                       min_shared=getattr(args, "min_shared", None),
+                       include_dirs=getattr(args, "include", None))
 
 
 def _args(p):
@@ -205,6 +206,10 @@ def _args(p):
     p.add_argument("--whole-units", action="store_true",
                    help="keep the tree's own units as the donor's units (a unit is then taken only when all of it "
                         "stands in the title, and its data comes with it); the default is one unit per function")
+    p.add_argument("--include", action="append", metavar="DIR",
+                   help="a header directory outside the tree (repeatable), searched after the tree's own: "
+                        "for trees whose sources include headers they do not ship (the SDK's, a shared "
+                        "types.h); without it such headers get empty stand-ins and those units fail")
     p.add_argument("--prepare-command", metavar="SHELL",
                    help="run this in a copy of the tree before reading it (for headers the tree's own build "
                         "generates, e.g. 'make NOEXTRACT=1 build/us/include/text_strings.h'); the tree is never written. "

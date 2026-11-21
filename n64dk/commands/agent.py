@@ -58,7 +58,9 @@ def _tools_args(p):
 agent_tools.arguments = _tools_args
 
 
-def _functions(ws, args):
+def _functions(ws, args, seeds=None):
+    """Functions from --function / --list / --remaining.  --list rows: image, address, [true size],
+    [seed source], [notes]; seeds go into ``seeds`` (key -> (path, notes))."""
     from ..match import agenttools as tools
     out = []
     for item in args.function or []:
@@ -71,9 +73,28 @@ def _functions(ws, args):
             if not line.strip() or line.startswith("#") or len(f) < 2:
                 continue
             try:
-                out.append(ws.lookup(f[0], f[1], _hex(f[2]) if len(f) > 2 and f[2].strip() else None))
+                fn = ws.lookup(f[0], f[1], _hex(f[2]) if len(f) > 2 and f[2].strip() else None)
+                out.append(fn)
+                if seeds is not None and len(f) > 3 and f[3].strip():
+                    seeds[fn.key] = (f[3].strip(), f[4].strip().replace("\\n", "\n") if len(f) > 4 else "")
             except (tools.ToolError, ValueError) as error:
                 print(f"skipped {f[0]}:{f[1]}: {error}")
+    if getattr(args, "from_run", None):
+        from ..match import agentstage as stage
+        part, _, parts = (args.part or "").partition("/")
+        for row in stage.run_queue(args.from_run, part=int(part) if part else None, parts=int(parts or 1),
+                                   limit=args.limit):
+            try:
+                fn = ws.lookup(row["image"], f"{row['vram']:08X}")
+            except tools.ToolError as error:
+                print(f"skipped {row['image']}:{row['vram']:08X}: {error}")
+                continue
+            done = ws.state / "stage" / fn.key / "dossier.json"
+            if done.is_file() and json.loads(done.read_text()).get("status") in ("exact", "assisted"):
+                continue                                     # settled by an earlier stage run
+            out.append(fn)
+            if seeds is not None and row["seed"]:
+                seeds[fn.key] = (row["seed"], row["notes"])
     if args.remaining:
         from ..match.inventory import build, rank
         for row in rank(build(ws.root), limit=args.remaining):
@@ -115,14 +136,15 @@ def agent_stage(args):
     from ..match import agenttools as tools
     from ..match import agentstage as stage
     ws = tools.Workspace(args.project, args.state)
-    functions = _functions(ws, args)
+    seeds = {}
+    functions = _functions(ws, args, seeds)
     provider = stage.provider_from_config(ws, args.provider, args.transcript)
     budget = stage.Budget(args.attempts, args.seconds, args.tool_calls, args.total_seconds)
 
     def emit(event, **fields):
         print(json.dumps({"event": event, **fields}), flush=True)
 
-    summary = stage.run_stage(ws, functions, provider, budget, emit)
+    summary = stage.run_stage(ws, functions, provider, budget, emit, seeds=seeds)
     print(json.dumps({k: v for k, v in summary.items() if k != "rows"}))
     return 0
 
@@ -131,8 +153,14 @@ def _stage_args(p):
     p.add_argument("--project", default=".")
     p.add_argument("--state")
     p.add_argument("--function", action="append", help="IMAGE:ADDR[:SIZE] (repeatable)")
-    p.add_argument("--list", help="TSV: image, address, [true size]")
+    p.add_argument("--list", help="TSV: image, address, [true size], [seed source], [notes; \\n for newlines]")
     p.add_argument("--remaining", type=int, help="take this many remaining functions from the inventory")
+    p.add_argument("--from-run", metavar="RUN",
+                   help="the unsettled functions of a finished decompile-run, near misses first, each seeded with "
+                        "the run's best draft and its diagnosis")
+    p.add_argument("--part", metavar="I/N", help="with --from-run: only the functions with (vram/4) %% N == I, so "
+                   "several stage processes share one run without overlap")
+    p.add_argument("--limit", type=int, help="with --from-run: at most this many functions")
     p.add_argument("--provider", choices=("command", "dry-run", "none"), help="default: the configured command")
     p.add_argument("--transcript", help="dry-run: recorded transcript JSON")
     p.add_argument("--attempts", type=int, default=2)

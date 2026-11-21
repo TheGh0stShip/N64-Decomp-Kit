@@ -50,6 +50,9 @@ Stack size and slots.
   add the empty `case 0: break;`.
 - A parameter spilled to a stack slot: the copy `T *p = arg0;` was assigned after a call; spill-slot order is the
   declaration order of the spilled locals.
+- Unoptimised GCC (-O0): every local has its own slot, so the frame is the declarations. A draft's extra temporaries
+  or padding locals make it bigger: remove what the original did not have; declare arrays with their real shape
+  (`s8 table[][7]`, not a pointer walked by hand) so the slots and the index arithmetic come out the same.
 
 ## type
 Extension, mask or compare forms differ.
@@ -59,6 +62,9 @@ Extension, mask or compare forms differ.
   `static inline` helper with s32 parameters.
 - Callee arity: an argument register the caller never sets means the callee takes fewer arguments (decompilers
   guess extra ones).
+- Real aggregates: offsets read through casts (`*(s16 *)(p + 0x1C)`) compile to other code than fields of a struct
+  (`p->x`); IDO in particular keeps false stack temporaries for the cast form. Rebuild the struct (nested ones
+  too) from the offsets used across the function and its matched neighbours.
 
 ## unwritten
 No draft, or nothing close.
@@ -83,3 +89,7 @@ Classes that verify only with help and are never credited as plain C.
 
 ## other
 - Read the whole diff once more; check the recipe (`info`), the lane, the optimisation level and the boundary.
+- Evaluation order at -O0 is source order: an indexed store with a post-increment on the right
+  (`a[i] = b[j++];`) differs from the increment written as its own statement; loads appear in operand order.
+- Loop shape: a translator's `for (;;)` with a break, or an extra copy of the loop counter, moves the latch;
+  write the loop the way its branches run (test at top or bottom) and drop temporaries the code never stores.

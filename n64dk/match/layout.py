@@ -189,20 +189,27 @@ def _entry_evidence(data: bytes, layout: Layout, function_offset: int | None = N
         control_off = start_off - 8
         # Alignment padding can follow a completed return. Walk over extra zero words,
         # preserving the ordinary control+delay-slot interpretation otherwise.
-        if int.from_bytes(data[start_off - 4:start_off], "big") == 0:
+        padded = int.from_bytes(data[start_off - 4:start_off], "big") == 0
+        if padded:
             cursor = start_off - 8
             while cursor >= section_lo and int.from_bytes(data[cursor:cursor + 4], "big") == 0:
                 cursor -= 4
             if cursor >= section_lo:
                 control_off = cursor
-        control = mips.decode(int.from_bytes(data[control_off:control_off + 4], "big"),
-                              entry - (start_off - control_off))
+        def ends_flow(offset: int) -> bool:
+            """A jump, return or unconditional branch (with a delay slot) at ``offset``."""
+            if offset < section_lo:
+                return False
+            ins = mips.decode(int.from_bytes(data[offset:offset + 4], "big"), entry - (start_off - offset))
+            return ins.hasDelaySlot() and (ins.isJrRa() or ins.isJrNotRa() or ins.isUnconditionalBranch() or
+                                           (ins.isJumpWithAddress() and not ins.doesLink()))
         # The immediately preceding word is this instruction's delay slot. Conditional
-        # branches can still flow into the proposed entry; jumps and returns cannot.
-        predecessor_fallthrough = not (control.hasDelaySlot() and
-                                       (control.isJrRa() or control.isJrNotRa() or
-                                        control.isUnconditionalBranch() or
-                                        (control.isJumpWithAddress() and not control.doesLink())))
+        # branches can still flow into the proposed entry; jumps and returns cannot.  After
+        # padding the last non-zero word is either the terminator (its delay slot a zero nop,
+        # swallowed with the padding) or the terminator's delay slot (a real instruction, e.g.
+        # the stack restore after jr ra): both end the predecessor.
+        predecessor_fallthrough = not (ends_flow(control_off) or
+                                       (padded and ends_flow(control_off - 4)))
     elif start_off > section_lo:
         predecessor_fallthrough = True
     if label_in_delay_slot:

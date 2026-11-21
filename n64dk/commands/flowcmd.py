@@ -66,7 +66,10 @@ def _one_entry(wanted: str, functions, starts, data, delta) -> dict:
     falls_in = False
     if before is not None and before[1] + before[2] == vram:
         previous = flowmod.analyse_in_image(data, delta, before[1], before[2])
-        last = previous.insns[-2:] if len(previous.insns) >= 2 else previous.insns
+        body = list(previous.insns)
+        while body and body[-1].word == 0:        # alignment padding after the return (and a nop delay slot)
+            body.pop()
+        last = body[-2:] if len(body) >= 2 else body
         falls_in = not any(i.kind in ("return", "jump", "jr") or (i.kind == "branch" and i.word >> 16 == 0x1000)
                            for i in last)
     return {"name": name, "vram": f"0x{vram:08X}", "size": f"0x{size:X}",

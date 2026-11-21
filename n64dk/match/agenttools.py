@@ -47,6 +47,9 @@ DEFAULT_SIBLINGS = {"kmc+builtin": ["kmc+asn64"]}
 TOOLS = ("dis", "draft", "try", "exact", "info", "regdump", "neighbours", "boundary")
 
 
+# a catalogue row with the survey's kind comment: { name = "...", vram = 0x..., size = 0x... }, # O0
+KIND_ROW = re.compile(r"vram\s*=\s*0x([0-9A-Fa-f]+)[^\n#]*#\s*([A-Za-z0-9_-]+)")
+
 class ToolError(ValueError):
     pass
 
@@ -83,6 +86,19 @@ class Function:
         return f"{self.image}_{self.vram:08X}"
 
 
+
+def survey_delta(root: Path, image: str) -> int | None:
+    """vram - file offset of ``image`` from a decompile-init project's survey/layout.json (the
+    static program image: its ``main`` entry), or None."""
+    layout = root / "survey" / "layout.json"
+    if not layout.is_file():
+        return None
+    try:
+        main = json.loads(layout.read_text()).get(image) or {}
+        return int(str(main["vram"]), 0) - int(str(main["rom"]), 0)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
 class Workspace:
     """One project's images, catalogues, recipes and declared symbols, for the tools."""
 
@@ -99,8 +115,13 @@ class Workspace:
         self.run_flags = run.get("flags", "-O2 -G0 -mips3 -mgp32 -mfp32")
         self.images: dict[str, Image] = {}
         run_images = run.get("images") or {}
-        default_symbols = [str(p) for p in (self.data.get("match") or {}).get("symbols", [])]
+        default_symbols = [str(p) for p in (self.data.get("match") or {}).get("symbols", [])] or \
+            [str(p) for p in run.get("symbols", [])]     # a decompile-init project keeps them under [run]
         for name, table in (self.data.get("images") or {}).items():
+            if isinstance(table, dict) and "path" in table and "vram_delta" not in table:
+                delta = survey_delta(self.root, name)  # a decompile-init project: the survey's layout
+                if delta is not None:
+                    table = {**table, "vram_delta": delta}
             if not isinstance(table, dict) or "path" not in table or "vram_delta" not in table:
                 continue
             recipes = dict((run_images.get(name) or {}).get("recipes") or {})
@@ -124,6 +145,8 @@ class Workspace:
         self._manifest: dict[str, list] = {}
 
     # ------------------------------------------------------------------ images and catalogue
+    _kinds: dict = None  # type: ignore[assignment]
+
     def image(self, name: str) -> Image:
         if name not in self.images:
             raise ToolError(f"unknown image {name!r}; the project declares: {', '.join(sorted(self.images)) or 'none'}")
@@ -158,6 +181,8 @@ class Workspace:
         k = str(key).strip()
         if re.fullmatch(r"(0x)?[0-9A-Fa-f]{1,8}", k):
             v = int(k, 16)
+            if size is None:
+                size = self.true_boundaries().get((image, v))
             hit = [r for r in rows if r["vram"] == v]
             if hit:
                 r = hit[0]
@@ -176,6 +201,43 @@ class Workspace:
             r = hit[0]
             return Function(image, r["name"], r["vram"], size or r["size"], r["cat_vram"], size is not None)
         raise ToolError(f"no {image} function named {k}")
+
+    def include_dirs(self) -> list:
+        """The compiler's include path for this project (config include dirs and ``include/``)."""
+        return list(dict.fromkeys([Path(p) for p in self.cfg.include] + [self.root / "include"]))
+
+    def draft_headers(self) -> list:
+        """``[agent] draft_headers``: project headers a work folder gets a copy of (e.g. a macro
+        header); a header holding inline assembly makes any result using it *assisted*."""
+        out = []
+        for h in self.agent.get("draft_headers") or []:
+            path = self.root / h
+            if not path.is_file():
+                raise ToolError(f"[agent] draft_headers: {path} not found")
+            out.append(path)
+        return out
+
+    def true_boundaries(self) -> dict:
+        """``[agent] boundaries``: TSV file(s) of repaired function ranges, columns ``image start
+        size`` (a header line and ``#`` lines are skipped).  A function looked up by an address one
+        of them starts gets that true size (as if ``--size`` were given)."""
+        if getattr(self, "_true", None) is not None:
+            return self._true
+        self._true = {}
+        paths = self.agent.get("boundaries") or []
+        for path in [paths] if isinstance(paths, str) else paths:
+            path = self.root / path
+            if not path.is_file():
+                raise ToolError(f"[agent] boundaries file not found: {path}")
+            for line in path.read_text().splitlines():
+                f = line.split("\t")
+                if len(f) < 3 or line.startswith("#"):
+                    continue
+                try:
+                    self._true[(f[0], int(f[1], 16))] = _num(f[2])
+                except ValueError:
+                    continue
+        return self._true
 
     # ------------------------------------------------------------------ manifests and recipes
     @staticmethod
@@ -214,13 +276,31 @@ class Workspace:
                 return row
         return None
 
+    def kinds(self, image: str) -> dict[int, str]:
+        """The survey's per-function kind (``# O0``, ``# leaf`` ... after a catalogue row), by
+        catalogue vram.  decompile-init writes it as a comment, so tomllib does not see it."""
+        if self._kinds is None:
+            self._kinds = {}
+        if image not in self._kinds:
+            img, out = self.image(image), {}
+            if img.catalogue is not None and img.catalogue.is_file():
+                for m in KIND_ROW.finditer(img.catalogue.read_text(errors="replace")):
+                    out[int(m.group(1), 16)] = m.group(2)
+            self._kinds[image] = out
+        return self._kinds[image]
+
     def default_recipe(self, image: str, vram: int) -> tuple[str, str]:
         for region in self.agent.get("regions") or []:
             if region.get("image", image) == image and _num(region.get("start", 0)) <= vram < \
                     _num(region.get("end", 0xFFFFFFFF)):
                 return region.get("pipeline", self.run_pipeline), region.get("flags", self.run_flags)
         img = self.image(image)
-        return img.pipeline or self.run_pipeline, img.flags or self.run_flags
+        pipeline, flags = img.pipeline or self.run_pipeline, img.flags or self.run_flags
+        # a function the survey recognised as unoptimised code (GCC -O0 shape) is built at -O0: the
+        # title's recipe is the optimised one, and a -O2 build of -O0 code is never close
+        if self.kinds(image).get(vram + img.shift) == "O0" and re.search(r"(^|\s)-O[1-3s]?(?=\s|$)", flags):
+            flags = re.sub(r"(^|\s)-O[1-3s]?(?=\s|$)", r"\1-O0", flags, count=1)
+        return pipeline, flags
 
     def spec_for(self, fn: Function, flags: str | None = None, pipe: str | None = None):
         from .pipeline import split_flags
@@ -314,7 +394,11 @@ class Workspace:
     # ------------------------------------------------------------------ build and compare
     def build(self, path: Path, spec, workdir: Path):
         from ..elf import Elf
+        from .agentremote import configured, remote_build
         from .pipeline import build
+        host = configured(self.agent)
+        if host:                                   # [agent.build_host]: the compile runs there
+            return Elf.load(remote_build(host, self.root, Path(path), spec, Path(workdir)))
         return Elf.load(build(Path(path), spec, self.cfg, workdir))
 
     def strict(self, fn: Function, elf, spec) -> dict:
@@ -432,21 +516,36 @@ ASM = re.compile(r"\b(__asm__|asm)\b")
 LOCAL_INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)
 
 
-def source_problems(path: Path) -> tuple[list[str], list[str]]:
+def source_problems(path: Path, include_dirs=()) -> tuple[list[str], list[str]]:
     """(rejections, assisted classes) of a candidate file.  Draft scaffolding is rejected; inline
-    assembly in the file is rejected; inline assembly reached through a header of the file's own
-    folder (a macro such as a fixed-point multiply) makes the result *assisted*: it may verify,
-    but it is never credited as plain C."""
+    assembly in the file is rejected; inline assembly reached through an included header (the
+    file's own folder first, then ``include_dirs``, the compiler's include path; nested includes
+    followed) makes the result *assisted*: it may verify, but it is never credited as plain C."""
     text = Path(path).read_text(errors="replace")
     rejected, assisted = [], []
     if "M2C_" in text:
         rejected.append("contains M2C_ names (draft scaffolding)")
     if ASM.search(re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)):
         rejected.append("contains asm: not C credit (assembly-assisted)")
-    for header in LOCAL_INCLUDE.findall(text):
-        candidate = Path(path).parent / header
-        if candidate.is_file() and ASM.search(candidate.read_text(errors="replace")):
-            assisted.append(f"assisted: {header} holds inline assembly (macro class, never plain C)")
+    seen = set()
+
+    def walk(source: Path, body: str, depth: int) -> None:
+        for header in LOCAL_INCLUDE.findall(body):
+            for base in [source.parent, *map(Path, include_dirs)]:
+                candidate = (base / header).resolve()
+                if candidate.is_file():
+                    break
+            else:
+                continue
+            if candidate in seen or depth > 8:
+                continue
+            seen.add(candidate)
+            inner = candidate.read_text(errors="replace")
+            if ASM.search(re.sub(r"/\*.*?\*/|//[^\n]*", "", inner, flags=re.S)):
+                assisted.append(f"assisted: {header} holds inline assembly (macro class, never plain C)")
+            walk(candidate, inner, depth + 1)
+
+    walk(Path(path), text, 0)
     return rejected, assisted
 
 
@@ -511,8 +610,9 @@ def tool_draft(ws, fn, files, opts) -> dict:
         lines.append(f"draft failed: {r['status']} {(r.get('error') or '')[:300]}")
         return dict(lines=lines, ok=False, files=[])
     from .autodraft import prepare
-    headers = ws.agent.get("draft_headers")          # the project's own m2c/types headers, when it has them
-    render = (lambda text: "".join(f'#include "{h}"\n' for h in headers) + "\n" + text) if headers else prepare
+    # the self-contained prelude always (the M2C macros the draft uses); configured headers are made
+    # available in the work folder, not included: a macro header is the agent's choice, never the draft's
+    render = prepare
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(render(r["source"]))
     written = [str(out)]
@@ -562,7 +662,7 @@ def tool_try(ws, fn, files, opts) -> dict:
                         compiled=len(got), target=len(want))
             if best is None or best.get("hunks") is None or len(ops) < best["hunks"]:
                 best = cand
-        rejected, assisted = source_problems(Path(path))
+        rejected, assisted = source_problems(Path(path), ws.include_dirs())
         lines += [f"  note: {p}" for p in rejected + assisted]
         if best:
             results.append(best)
@@ -598,7 +698,7 @@ def tool_exact(ws, fn, files, opts) -> dict:
         if best is None:
             results.append(dict(file=str(path), verdict="build-error", accepted=False))
             continue
-        rejected, assisted = source_problems(Path(path))
+        rejected, assisted = source_problems(Path(path), ws.include_dirs())
         d = best["detail"]
         ok = best["verdict"] == "exact" and not rejected and not assisted
         word = "EXACT" if ok else ("EXACT-ASSISTED" if best["verdict"] == "exact" and not rejected else "NOT EXACT")
@@ -820,12 +920,31 @@ DISPATCH = {"dis": tool_dis, "draft": tool_draft, "try": tool_try, "exact": tool
             "regdump": tool_regdump, "neighbours": tool_neighbours, "boundary": tool_boundary}
 
 
+BUILDING_TOOLS = ("draft", "try", "exact", "regdump")
+
+
+def tool_lock(ws: Workspace):
+    """The machine-wide heavy-job lock a building tool call holds for its own duration only
+    (``[agent] tool_lock`` path or ``N64DK_AGENT_TOOL_LOCK``; waits for it).  A model session is
+    not a heavy job: it must never hold the lock while it thinks.  No path: no lock."""
+    import contextlib
+    from .. import safety
+    path = os.environ.get("N64DK_AGENT_TOOL_LOCK") or ws.agent.get("tool_lock")
+    from .agentremote import configured
+    if not path or configured(ws.agent):        # builds on a build host take that machine's lock there
+        return contextlib.nullcontext()
+    return safety.machine_lock(wait=True, path=Path(os.path.expanduser(str(path))))
+
+
 def run_tool(ws: Workspace, tool: str, image: str, key: str, files=(), *, size: int | None = None,
              **opts) -> dict:
     if tool not in DISPATCH:
         raise ToolError(f"unknown tool {tool!r}; tools: {', '.join(TOOLS)}")
     fn = ws.lookup(image, key, size)
     opts = {k: v for k, v in opts.items() if v is not None}
+    if tool in BUILDING_TOOLS:
+        with tool_lock(ws):
+            return DISPATCH[tool](ws, fn, [str(f) for f in files], opts)
     return DISPATCH[tool](ws, fn, [str(f) for f in files], opts)
 
 

@@ -96,6 +96,30 @@ class Contexts:
         keep = lambda paths: [Path(path) for path in paths if Path(path).is_file()]    # noqa: E731
         return keep(files), keep([*extras, *self.extra])
 
+    def run_catalogue(self, image: str) -> list | None:
+        """The catalogue a run actually used: the project's with the boundary corrections the run
+        applied (``RUN/<image>/stage_boundaries.json`` names it).  A receipt issued from a run must
+        record the function ranges the run verified, not the uncorrected ones (Jeopardy!
+        func_80016468: issued as 0x8 bytes while the run and its export had 0xE0)."""
+        if self.run is None:
+            return None
+        import json
+        from ..analysis import boundaries
+        stage = self.run / image / "stage_boundaries.json"
+        if not stage.is_file():
+            return None
+        try:
+            named = json.loads(stage.read_text()).get("catalogue")
+        except ValueError:
+            return None
+        for path in ([Path(named)] if named else []) + [self.run / "discovery" / f"{image}.boundaries.toml"]:
+            if path.is_file():
+                try:
+                    return boundaries.read_catalogue(path) or None
+                except Exception:  # noqa: BLE001 - an unreadable file leaves the project's catalogue
+                    return None
+        return None
+
     def get(self, image: str) -> receipts.Context:
         if image in self._made:
             return self._made[image]
@@ -109,7 +133,7 @@ class Contexts:
             for name, address in symmod.load([path]).items():
                 if not dict.__contains__(symbols, name):
                     symbols[name] = address
-        rows = spec.rows()
+        rows = self.run_catalogue(image) or spec.rows()
         catalogue = {vram: size for _name, vram, size in rows} if rows else None
         self._made[image] = receipts.Context(
             project=self.project, image=image, data=data, delta=delta, symbols=symbols, symbol_files=files + extras,
