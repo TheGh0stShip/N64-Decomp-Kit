@@ -5,7 +5,7 @@
 Every command, its arguments and defaults, read from the parsers themselves. Global option:
 `--format text|json` goes before the command name (`n64dk --format json info ROM`).
 
-163 commands.
+164 commands.
 
 | command | what it does |
 |---|---|
@@ -28,6 +28,7 @@ Every command, its arguments and defaults, read from the parsers themselves. Glo
 | [`candidate-reconcile`](#candidate-reconcile) | Classify candidate sources against current ownership: new coverage, aggregate duplicate, standalone duplicate, assembly conversion, fragment or conflict |
 | [`clone-family-transfer`](#clone-family-transfer) | Align a reconstructed family member and test a renamed sibling candidate |
 | [`code-query`](#code-query) | Search declarations, definitions, calls, manifests, candidates and sessions |
+| [`code-rules`](#code-rules) | Check C sources against the code rules: [match] findings make a byte-identical function MATCH-PENDING, advisory findings are open work |
 | [`compiler-capabilities`](#compiler-capabilities) | Inspect or selectively invalidate compiler-option capability records |
 | [`compiler-components`](#compiler-components) | List toolchain components (role, provenance, disposition, installed files and digests) and every lane as a recipe of stages with its identity |
 | [`compiler-explain`](#compiler-explain) | Compare retained candidates at CSE, allocation, reload and scheduling boundaries |
@@ -111,7 +112,7 @@ Every command, its arguments and defaults, read from the parsers themselves. Glo
 | [`project-gate`](#project-gate) | Run a configured project gate with compact per-image machine output |
 | [`prototype-matrix`](#prototype-matrix) | Explore evidence-bounded ABI and prototype type variants |
 | [`prototype-solve`](#prototype-solve) | Solve and report project-wide declaration constraints before matching |
-| [`provenance-audit`](#provenance-audit) | Reject assembly escapes and unproven assembly progress credit |
+| [`provenance-audit`](#provenance-audit) | Reject assembly escapes, fake code (the [match] code rules) and unproven assembly progress credit |
 | [`quickwin-sweep`](#quickwin-sweep) | Create or resume a persistent interval-aware cross-function tranche |
 | [`quickwin-sweep-status`](#quickwin-sweep-status) | Inspect a tranche with compact status and history filters |
 | [`recipe-prior`](#recipe-prior) | Rank compilers and optimisation levels for each stretch of an image from the marks they leave in machine code (no compiling); --learn adds finished runs to the table |
@@ -512,6 +513,22 @@ n64dk code-query [--project PROJECT] [--symbol SYMBOL] [--address ADDRESS] [--ty
 | `--type-conflicts` |  |  |  |  |
 | `--all-projects` |  |  |  |  |
 | `--limit` | `LIMIT` |  | `100` |  |
+
+## code-rules
+
+Check C sources against the code rules: [match] findings make a byte-identical function MATCH-PENDING, advisory findings are open work
+
+```text
+n64dk code-rules source [source ...] [--project PROJECT] [--strict] [--no-advisory] [--declarations]
+```
+
+| argument | value | required | default | description |
+|---|---|---|---|---|
+| `source` (positional) | `source [source ...]` | yes |  | C/C++ sources, headers or directories; pass a unit together with the headers it includes so that the cross-file rules (R1, R2) see both |
+| `--project` | `PROJECT` |  |  | project directory: its n64dk.toml [code_rules] profile applies and paths are reported relative to it |
+| `--strict` |  |  |  | exit 1 when a [match] rule fires (a gate for CI) |
+| `--no-advisory` |  |  |  | report only what blocks a match |
+| `--declarations` |  |  |  | also list every extern by name with its declarations: the work list for one header |
 
 ## compiler-capabilities
 
@@ -2130,10 +2147,10 @@ n64dk prototype-solve [--project PROJECT] [--conflicts-only]
 
 ## provenance-audit
 
-Reject assembly escapes and unproven assembly progress credit
+Reject assembly escapes, fake code (the [match] code rules) and unproven assembly progress credit
 
 ```text
-n64dk provenance-audit source [source ...] [--handwritten-evidence HANDWRITTEN_EVIDENCE] [--size SIZE] [--exact] [--ownership-verified] [--normalizer-specific]
+n64dk provenance-audit source [source ...] [--handwritten-evidence HANDWRITTEN_EVIDENCE] [--size SIZE] [--exact] [--ownership-verified] [--normalizer-specific] [--project PROJECT]
 ```
 
 | argument | value | required | default | description |
@@ -2144,6 +2161,7 @@ n64dk provenance-audit source [source ...] [--handwritten-evidence HANDWRITTEN_E
 | `--exact` |  |  |  |  |
 | `--ownership-verified` |  |  |  |  |
 | `--normalizer-specific` |  |  |  |  |
+| `--project` | `PROJECT` |  |  | project directory whose n64dk.toml [code_rules] profile applies |
 
 ## quickwin-sweep
 
