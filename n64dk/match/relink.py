@@ -285,10 +285,12 @@ def image_extent(project: Path, image: str, size: int, delta: int, is_rom: bool)
 
 
 def targets(members: list[Member], assumed: str = "raw", assumptions: dict | None = None) -> list[Target]:
-    """The objects to link, in address order.  A donor unit is one object for all its rows."""
+    """The objects to link, in address order.  A translation unit is one object for all its rows."""
     groups: dict[str, Target] = {}
     for m in members:
-        if m.kind in DONOR_KINDS and m.recipe.get("unit_offset"):
+        # IDO can allocate registers and insert alignment across an entire C file.  A reconstructed
+        # translation unit therefore needs the same grouping semantics as a multi-function donor.
+        if (m.kind in DONOR_KINDS or m.kind == "c") and m.recipe.get("unit_offset"):
             vram = m.vram - m.offset + pg._hex(m.recipe["unit_offset"])
             slot = pg._hex(m.recipe.get("unit_size", ""), m.size)
             key = f"{m.file}@{vram:08X}"
