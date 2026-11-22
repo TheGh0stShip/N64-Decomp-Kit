@@ -313,6 +313,19 @@ class RelinkTest(unittest.TestCase):
         self.assertEqual(rl._rooted(["-Iinclude", "-I", "sub", "-I/abs", "-O2"], Path("/r")),
                          ["-I/r/include", "-I", "/r/sub", "-I/abs", "-O2"])
 
+    def test_reconstructed_c_translation_unit_rows_share_one_object(self):
+        recipe = {"pipeline": "ido", "flags": "-O2", "unit_offset": "0x20", "unit_size": "0x30"}
+        source = "src/main/vimgr.c"
+        rows = [rl.Member("main/create", "create", BASE + 0x20, 0x20, 0x10, 0x10,
+                          "exact", "c", source, recipe),
+                rl.Member("main/main", "main", BASE + 0x30, 0x30, 0x20, 0x20,
+                          "exact", "c", source, recipe)]
+        found = rl.targets(rows)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0].file, source)
+        self.assertEqual([member.function for member in found[0].members], ["create", "main"])
+        self.assertEqual((found[0].vram, found[0].slot), (BASE + 0x20, 0x30))
+
 
 if __name__ == "__main__":
     unittest.main()
