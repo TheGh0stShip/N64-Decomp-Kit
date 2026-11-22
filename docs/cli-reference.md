@@ -2283,33 +2283,6 @@ n64dk relink-image source --project PROJECT [--image IMAGE] --build BUILD [--ext
 | `--keep-image` |  |  |  | keep the linked image (relinked.elf, relinked.bin) in --build; it holds the raw blobs, so by default only raw/raw.o, the extraction input, keeps ROM bytes |
 | `--limit` | `LIMIT` |  | `50` | items listed per category in the report |
 
-### Source-owned data
-
-`relink-image` can link data objects without inventing catalogue functions.  Put a
-`manifests/data_sources.json` file in the source tree or in the private `--project` configuration:
-
-```json
-{
-  "schema": "n64dk-data-sources/1",
-  "sources": [{
-    "image": "main",
-    "name": "main-data",
-    "source": "generated/main_data.s",
-    "source_root": "config",
-    "pipeline": "gnu-as",
-    "sections": {
-      ".n64data_80001000": {"vram": "0x80001000", "size": "0x40"}
-    }
-  }]
-}
-```
-
-`source_root` is `tree` (the decompile-project tree) or `config` (the private extraction project).
-Every owned section needs an explicit VRAM and positive size; `.text`, implicit placement, path traversal and
-duplicate data-source names are refused.  Private manifests let extraction generate relocatable assembly from the
-user's ROM without putting ROM bytes or machine paths in the source tree.  Data sources are reported separately in
-`RELINK.json` and never increase the function count.
-
 ## reproduce
 
 Independently replay a content-addressed matching observation
