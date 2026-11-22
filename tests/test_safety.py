@@ -398,7 +398,9 @@ class TerminateEverythingTest(unittest.TestCase):
                     with open(f"/proc/{pid}/stat") as handle:
                         if handle.read().split(")")[-1].split()[0] == "Z":
                             return True
-                except FileNotFoundError:
+                # The procfs entry can disappear after open() but before read() (observed on
+                # Python 3.13/GitHub's Ubuntu runner as ProcessLookupError from procfs).
+                except (FileNotFoundError, ProcessLookupError):
                     return True
                 time.sleep(0.05)
             return False
