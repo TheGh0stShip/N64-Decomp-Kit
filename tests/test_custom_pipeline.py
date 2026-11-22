@@ -162,3 +162,39 @@ kmc = "{kmc}"
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ToolchainPlaceholderTest(unittest.TestCase):
+    """{toolchain}: a lane that names no machine path, resolved from the build's toolchain root."""
+
+    def setUp(self):
+        self.root = Path(_scratch("n64dk-tc-"))
+        (self.root / "fakecc").mkdir()
+        (self.root / "fakecc" / "tool.py").write_text(TOOL)
+        self.project = project_with(FAKE.replace('"TOOLPATH"', '"{toolchain}/fakecc/tool.py"'))
+        self.work = Path(_scratch())
+        self.source = self.work / "unit.c"
+        self.source.write_text("int y;")
+
+    def test_explicit_root_and_environment(self):
+        recipe = cp.recipe_for("custom:fake", self.project)
+        obj = cp.build(recipe, self.source, ["-O2"], [], self.work, self.project, self.root)
+        self.assertEqual(obj.read_bytes().decode(), "-O2|int y;POST")
+        old = os.environ.get("N64DK_TOOLCHAIN")
+        os.environ["N64DK_TOOLCHAIN"] = str(self.root)
+        try:
+            self.assertTrue(cp.build(recipe, self.source, ["-O1"], [], self.work, self.project).is_file())
+        finally:
+            if old is None:
+                os.environ.pop("N64DK_TOOLCHAIN", None)
+            else:
+                os.environ["N64DK_TOOLCHAIN"] = old
+
+    def test_no_root_is_an_error_naming_the_var(self):
+        old = os.environ.pop("N64DK_TOOLCHAIN", None)
+        try:
+            with self.assertRaisesRegex(cp.CustomPipelineError, "var tool uses {toolchain}"):
+                cp.build(cp.recipe_for("custom:fake", self.project), self.source, [], [], self.work, self.project)
+        finally:
+            if old is not None:
+                os.environ["N64DK_TOOLCHAIN"] = old

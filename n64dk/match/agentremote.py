@@ -16,6 +16,8 @@ so every verdict is still reached on this machine from the object's bytes.
     pythonpath = "~/.cache/n64dk-lab/r12"
 
 On the host the build runs with ``N64DK_AGENT_LOCAL_BUILD=1`` (never forwarded again).
+``N64DK_AGENT_BUILD_HOST`` picks this process's host (or ``local``), so partitions of one project
+(``agent-stage --from-run --part I/N``) can build on different machines and share one state and lessons file.
 """
 from __future__ import annotations
 
@@ -28,6 +30,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 LOCAL = "N64DK_AGENT_LOCAL_BUILD"
+HOST_ENV = "N64DK_AGENT_BUILD_HOST"        # this process's build host ("local": build here), overriding the table
 MARK = "N64DK-REMOTE-BUILD "
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ControlMaster=auto",
        "-o", "ControlPath=~/.ssh/n64dk-%r@%h:%p", "-o", "ControlPersist=600"]
@@ -38,6 +41,13 @@ def configured(agent: dict) -> dict | None:
     if os.environ.get(LOCAL) == "1":
         return None
     table = agent.get("build_host")
+    override = os.environ.get(HOST_ENV, "").strip()
+    if override == "local":
+        return None
+    if override and isinstance(table, dict):
+        # one project, several stage processes building on different machines (a --part each): the
+        # host is per process, the rest of the table (runner, setup, paths) shared
+        return {**table, "host": override}
     return table if isinstance(table, dict) and table.get("host") else None
 
 

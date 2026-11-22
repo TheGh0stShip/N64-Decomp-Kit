@@ -412,9 +412,11 @@ def judge(ws: tools.Workspace, fn: tools.Function, folder: Path, flags: str | No
     exact = tools.tool_exact(ws, fn, [str(final)], dict(opts))
     r = (exact.get("results") or [dict(verdict="build-error", accepted=False)])[0]
     if r.get("accepted"):
-        return dict(status="exact", accepted=True, hunks=0, recipe=r.get("recipe"), lines=exact["lines"])
+        return dict(status="exact", accepted=True, hunks=0, recipe=r.get("recipe"), pipeline=r.get("pipeline"),
+                    true_size=r.get("true_size"), lines=exact["lines"])
     if r.get("assisted"):
-        return dict(status="assisted", accepted=False, hunks=0, recipe=r.get("recipe"), lines=exact["lines"])
+        return dict(status="assisted", accepted=False, hunks=0, recipe=r.get("recipe"), pipeline=r.get("pipeline"),
+                    lines=exact["lines"])
     tried = tools.tool_try(ws, fn, [str(final)], dict(opts))
     t = (tried.get("results") or [{}])[0]
     return dict(status="near" if t.get("hunks") is not None else "does-not-build", accepted=False,
@@ -536,6 +538,7 @@ def run_stage(ws: tools.Workspace, functions: list[tools.Function], provider, bu
             notes = (folder / "NOTES.md").read_text()[:2000] if (folder / "NOTES.md").is_file() else ""
             entry = dict(attempt=number, folder=str(folder), provider=provider.identity, category=order.category,
                          status=verdict["status"], hunks=verdict.get("hunks"), recipe=verdict.get("recipe"),
+                         pipeline=verdict.get("pipeline"),
                          calls=calls, tried=tried, lesson=lesson, notes=notes, seconds=round(outcome["seconds"], 1),
                          error=outcome.get("error"))
             dossier["attempts"].append(entry)
@@ -547,6 +550,12 @@ def run_stage(ws: tools.Workspace, functions: list[tools.Function], provider, bu
                 dest.mkdir(exist_ok=True)
                 shutil.copyfile(folder / "final.c", dest / f"{fn.key}.c")
                 dossier["recipe"] = verdict.get("recipe")
+                # the compiler lane too: a recipe's flags alone do not say which compiler (a title's SDK units
+                # can come from another release of it, e.g. Jeopardy!'s func_8003FDF8 under IDO 5.2)
+                dossier["pipeline"] = verdict.get("pipeline")
+                if verdict.get("true_size"):
+                    # exact at a shorter size: the row's tail is zero padding between units (a catalogue correction)
+                    dossier["true_size"] = verdict["true_size"]
             elif (folder / "final.c").is_file():
                 (root / "near").mkdir(exist_ok=True)
                 shutil.copyfile(folder / "final.c", root / "near" / f"{fn.key}.c")

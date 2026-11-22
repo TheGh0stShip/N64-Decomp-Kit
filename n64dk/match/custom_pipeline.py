@@ -22,7 +22,8 @@ and uses it as pipeline ``custom:egcs`` everywhere a pipeline name is accepted. 
 ``{source}`` (the candidate file, already inside the private build directory), ``{source_name}``,
 ``{stem}``, ``{object}`` (the object the last step must leave behind), ``{workdir}``,
 ``{flags}`` (the unit's compiler flags), ``{includes}`` (``-I`` flags, absolute), ``{project}``,
-plus every key of ``vars``.  Every step runs with the private build directory as its working
+``{toolchain}`` (the toolchain root of the build, also usable inside ``vars``: a lane then names no machine
+path), plus every key of ``vars``.  Every step runs with the private build directory as its working
 directory, under a timeout, with its output captured; nothing is written to the project.
 """
 from __future__ import annotations
@@ -126,7 +127,7 @@ def family_of(pipeline: str, project: str | Path | None = None) -> str:
 
 
 def build(recipe: Recipe, source: Path, flags: list[str], include_dirs: list[Path], workdir: Path,
-          project: Path) -> Path:
+          project: Path, toolchain_root: str | Path | None = None) -> Path:
     """Run the recipe's steps on ``source`` (which must already be inside ``workdir``) and return
     the object path.  Raises :class:`CustomPipelineError` with the failing step's output."""
     source, workdir = Path(source).resolve(), Path(workdir).resolve()
@@ -136,8 +137,16 @@ def build(recipe: Recipe, source: Path, flags: list[str], include_dirs: list[Pat
     values = {"source": str(source), "source_name": source.name, "stem": stem, "object": str(obj),
               "workdir": str(workdir), "project": str(Path(project).resolve()),
               "flags": " ".join(shlex.quote(f) for f in flags),
-              "includes": " ".join("-I" + shlex.quote(str(Path(p).resolve())) for p in include_dirs),
-              **recipe.variables}
+              "includes": " ".join("-I" + shlex.quote(str(Path(p).resolve())) for p in include_dirs)}
+    # {toolchain}: the toolchain root this build uses (--toolchain-dir, [toolchains] root, N64DK_TOOLCHAIN), so a
+    # project's lanes name no machine path ("{toolchain}/ido5.2"); usable in vars too
+    toolchain = str(Path(toolchain_root).resolve()) if toolchain_root else os.environ.get("N64DK_TOOLCHAIN", "")
+    values["toolchain"] = toolchain
+    for key, value in recipe.variables.items():
+        if "{toolchain}" in value and not toolchain:
+            raise CustomPipelineError(f"pipeline {recipe.name}: var {key} uses {{toolchain}} but no toolchain root is "
+                                      "set (--toolchain-dir, [toolchains] root or N64DK_TOOLCHAIN)")
+        values[key] = value.replace("{toolchain}", toolchain)
     # TMPDIR is always the private build directory, whatever a lane configures (configured lanes
     # written before round 12 say "/tmp"): the IDO drivers under qemu-irix write their ctm*
     # temporaries there, and about 198,000 were left in a RAM-backed /tmp.  Checked with IDO 6.0.

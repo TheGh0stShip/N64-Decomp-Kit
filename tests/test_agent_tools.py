@@ -252,6 +252,9 @@ class StageLoopTests(unittest.TestCase):
         self.assertEqual(summary["exact"], 1)
         done = self.ws.state / "stage" / "done" / f"{self.fn.key}.c"
         self.assertEqual(done.read_text(), TARGET)
+        dossier = json.loads((self.ws.state / "stage" / self.fn.key / "dossier.json").read_text())
+        self.assertEqual(dossier["pipeline"], "kmc+builtin")       # the compiler, not only the flags
+        self.assertEqual(dossier["attempts"][-1]["pipeline"], "kmc+builtin")
         self.assertIn("multiply by a small constant", stage.lessons_path(self.ws).read_text())
         again = self.run_with([{"write": "final.c", "content": WRONG}])
         self.assertEqual((again["skipped"], again["sessions"]), (1, 0))
@@ -583,3 +586,74 @@ class RunQueueTests(unittest.TestCase):
             self.assertIn("register.permutation", q[0]["notes"])
             parts = [stage.run_queue(run, part=i, parts=2) for i in range(2)]
             self.assertEqual(sorted(r["vram"] for p in parts for r in p), sorted(r["vram"] for r in q))
+
+
+class PragmaTests(unittest.TestCase):
+    """A #pragma (IDO's `#pragma intrinsic (sqrtf)`) verifies but is never plain portable C."""
+
+    def test_pragma_in_file_and_header_is_assisted(self):
+        import tempfile
+        from n64dk.match.agenttools import source_problems
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "a.c").write_text("#pragma intrinsic (sqrtf)\nfloat f(float x) { return sqrtf(x); }\n")
+            (d / "h.h").write_text("  #  pragma once\n")
+            (d / "b.c").write_text('#include "h.h"\nint g(void) { return 1; } /* #pragma in a comment */\n')
+            (d / "c.c").write_text("int h(void) { return 2; }\n")
+            rejected, assisted = source_problems(d / "a.c")
+            self.assertEqual(rejected, [])
+            self.assertTrue(any("intrinsic (sqrtf)" in a for a in assisted))
+            self.assertTrue(any("h.h" in a and "pragma" in a for a in source_problems(d / "b.c")[1]))
+            self.assertEqual(source_problems(d / "c.c"), ([], []))
+
+
+class BuildHostOverrideTests(unittest.TestCase):
+    def test_env_picks_the_host_or_local(self):
+        import os
+        from unittest import mock
+        from n64dk.match import agentremote
+        agent = {"build_host": {"host": "transfer", "runner": "job.sh x 1G 60"}}
+        with mock.patch.dict(os.environ, {agentremote.HOST_ENV: "macbook"}):
+            self.assertEqual(agentremote.configured(agent), {"host": "macbook", "runner": "job.sh x 1G 60"})
+        with mock.patch.dict(os.environ, {agentremote.HOST_ENV: "local"}):
+            self.assertIsNone(agentremote.configured(agent))
+        with mock.patch.dict(os.environ, {agentremote.HOST_ENV: "macbook", agentremote.LOCAL: "1"}):
+            self.assertIsNone(agentremote.configured(agent))
+
+
+@unittest.skipUnless(_kmc_ready(), "KMC GCC toolchain not configured (N64DK_TOOLCHAIN)")
+class PaddedRowTests(unittest.TestCase):
+    """A catalogue row that counts the zero padding after its function: exact at the true size, never at a size
+    that cuts a non-zero word."""
+
+    def setUp(self):
+        import re
+        self.tmp = tempfile.TemporaryDirectory(prefix="n64dk-padded-")
+        self.root = Path(self.tmp.name) / "proj"
+        sizes = make_project(self.root)
+        self.true = sizes["mix"]
+        cat = self.root / "functions.toml"
+        cat.write_text(re.sub(r'(name = "mix", vram = 0x[0-9a-f]+, size = )0x[0-9a-f]+',
+                              lambda m: m.group(1) + hex(self.true + 8), cat.read_text()))
+        self.ws = tools.Workspace(self.root)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_exact_at_the_true_size_with_padding_released(self):
+        fn = self.ws.lookup("main", "mix")
+        self.assertEqual(fn.size, self.true + 8)
+        src = Path(self.tmp.name) / "final.c"
+        src.write_text(TARGET)
+        out = tools.tool_exact(self.ws, fn, [str(src)], {})
+        r = out["results"][0]
+        self.assertTrue(r["accepted"], out["lines"])
+        self.assertEqual(r["true_size"], self.true)
+        self.assertIn("true size", "\n".join(out["lines"]))
+
+    def test_wrong_source_stays_not_exact(self):
+        src = Path(self.tmp.name) / "wrong.c"
+        src.write_text(WRONG)
+        r = tools.tool_exact(self.ws, self.ws.lookup("main", "mix"), [str(src)], {})["results"][0]
+        self.assertFalse(r["accepted"])
+        self.assertIsNone(r.get("true_size"))

@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import dataclasses
 import json
 import os
 import re
@@ -48,6 +49,8 @@ TOOLS = ("dis", "draft", "try", "exact", "info", "regdump", "neighbours", "bound
 
 
 # a catalogue row with the survey's kind comment: { name = "...", vram = 0x..., size = 0x... }, # O0
+# a compiler directive in a candidate source
+PRAGMA = re.compile(r"^[ \t]*#[ \t]*pragma\b([^\n]*)", re.M)
 KIND_ROW = re.compile(r"vram\s*=\s*0x([0-9A-Fa-f]+)[^\n#]*#\s*([A-Za-z0-9_-]+)")
 
 class ToolError(ValueError):
@@ -525,8 +528,13 @@ def source_problems(path: Path, include_dirs=()) -> tuple[list[str], list[str]]:
     rejected, assisted = [], []
     if "M2C_" in text:
         rejected.append("contains M2C_ names (draft scaffolding)")
-    if ASM.search(re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)):
+    code = re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
+    if ASM.search(code):
         rejected.append("contains asm: not C credit (assembly-assisted)")
+    for directive in PRAGMA.findall(code):
+        # a compiler directive (IDO's `#pragma intrinsic (sqrtf)`, GCC's `#pragma GCC ...`) can be what the
+        # original source had, but it is compiler-specific: verified, never credited as plain portable C
+        assisted.append(f"assisted: compiler directive `#pragma {directive.strip()}` (not plain portable C)")
     seen = set()
 
     def walk(source: Path, body: str, depth: int) -> None:
@@ -541,8 +549,11 @@ def source_problems(path: Path, include_dirs=()) -> tuple[list[str], list[str]]:
                 continue
             seen.add(candidate)
             inner = candidate.read_text(errors="replace")
-            if ASM.search(re.sub(r"/\*.*?\*/|//[^\n]*", "", inner, flags=re.S)):
+            inner_code = re.sub(r"/\*.*?\*/|//[^\n]*", "", inner, flags=re.S)
+            if ASM.search(inner_code):
                 assisted.append(f"assisted: {header} holds inline assembly (macro class, never plain C)")
+            for directive in PRAGMA.findall(inner_code):
+                assisted.append(f"assisted: {header} holds `#pragma {directive.strip()}` (not plain portable C)")
             walk(candidate, inner, depth + 1)
 
     walk(Path(path), text, 0)
@@ -669,6 +680,25 @@ def tool_try(ws, fn, files, opts) -> dict:
     return dict(lines=lines, results=results)
 
 
+def _padded_row(ws, fn, want: bytes, elf, spec) -> dict | None:
+    """A row that ends in zero words its compiled text does not reach (padding between two units, counted into
+    the function by the catalogue): the strict comparison at each shorter size that still covers every
+    non-zero word of the row (the last one's delay slot included).  Exact there is exact for the function's
+    true size; the zero words after it are released as padding, never claimed."""
+    last = max((i for i in range(0, len(want), 4) if want[i:i + 4] != b"\0\0\0\0"), default=-1)
+    if last < 0 or last + 4 >= fn.size:
+        return None
+    for size in range(last + 4, fn.size, 4):
+        try:
+            r = ws.strict(dataclasses.replace(fn, size=size, true_range=True), elf, spec)
+        except Exception:  # noqa: BLE001 - a size the comparison cannot take is just not the answer
+            continue
+        if r["verdict"] == "exact":
+            r["true_size"] = size
+            return r
+    return None
+
+
 def tool_exact(ws, fn, files, opts) -> dict:
     """The only acceptance: the kit's strict verifier, plain C only."""
     n = int(opts.get("lines", 24))
@@ -686,6 +716,9 @@ def tool_exact(ws, fn, files, opts) -> dict:
                     break
                 r = ws.strict(fn, elf, spec)
                 r.update(spec=spec, flags=flags)
+                if r["verdict"] != "exact" and not fn.true_range:
+                    r = _padded_row(ws, fn, want, elf, spec) or r
+                    r.update(spec=spec, flags=flags)
                 if r["verdict"] == "exact":
                     best = r
                     break
@@ -707,6 +740,10 @@ def tool_exact(ws, fn, files, opts) -> dict:
         recipe = recipe_line(best["spec"], best["flags"], best["placed"])
         if best["verdict"] == "exact":
             lines.append(f"  recipe: {recipe}")
+        if best.get("true_size"):
+            lines.append(f"  true size 0x{best['true_size']:X}: the row's last 0x{fn.size - best['true_size']:X} "
+                         "byte(s) are zero words the compiled text does not reach (alignment padding between units; "
+                         "catalogue correction recorded)")
         if best["placed"]:
             lines.append("  data placed at the retail-implied address and compared: " +
                          ", ".join(f"{k} 0x{v:08X}" for k, v in best["placed"].items()))
@@ -733,7 +770,8 @@ def tool_exact(ws, fn, files, opts) -> dict:
                         break
         results.append(dict(file=str(path), verdict=best["verdict"], text_equal=d["text_equal"], accepted=ok,
                             assisted=bool(assisted and best["verdict"] == "exact" and not rejected),
-                            recipe=recipe, pipeline=best["spec"].pipeline, rejected=rejected))
+                            recipe=recipe, pipeline=best["spec"].pipeline, rejected=rejected,
+                            true_size=best.get("true_size")))
     return dict(lines=lines, results=results)
 
 

@@ -685,7 +685,8 @@ def build(source: Path, spec: BuildSpec, cfg: Config, workdir: Path,
             shutil.copyfile(source, local)
         try:
             recipe = custom_pipeline.recipe_for(pipe, cfg.project)
-            built = custom_pipeline.build(recipe, local, [*private_flags, *inc], [], unit_dir, cfg.project)
+            built = custom_pipeline.build(recipe, local, [*private_flags, *inc], [], unit_dir, cfg.project,
+                                          cfg.toolchain_root)
         except custom_pipeline.CustomPipelineError as error:
             raise BuildError(str(error)) from None
         if built != obj:
