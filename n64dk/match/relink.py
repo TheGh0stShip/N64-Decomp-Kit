@@ -200,6 +200,8 @@ class Target:
     assumed_pins: dict = field(default_factory=dict)    # manifests/assumptions.tsv (read from the target)
     assumed_bases: dict = field(default_factory=dict)
     owned_sections: dict = field(default_factory=dict)     # receipt-proven bytes per non-text section
+    source_root: str = "tree"                              # tree, or config (private extracted/generated input)
+    data_source: bool = False                              # source-owned data, not a catalogue function
 
 
 def read_members(project: Path, image: str) -> list[Member]:
@@ -326,6 +328,65 @@ def targets(members: list[Member], assumed: str = "raw", assumptions: dict | Non
     return out
 
 
+def data_targets(project: Path, config_project: Path, image: str) -> list[Target]:
+    """Optional generated/maintained data sources, separate from function provenance.
+
+    ``manifests/data_sources.json`` keeps data out of the function catalogue and therefore stays
+    compatible with later source/receipt swaps.  A source may be relative to the committed tree,
+    or to the private config project made by extraction (``source_root: config``); the latter lets
+    an extractor generate relocatable assembly without committing ROM bytes or machine paths.
+    Each section has an explicit address and owned size.  No implicit placement or over-ownership
+    is accepted.
+    """
+    paths = [Path(project) / "manifests" / "data_sources.json"]
+    private = Path(config_project) / "manifests" / "data_sources.json"
+    if private.resolve() != paths[0].resolve():
+        paths.append(private)
+    out, names = [], set()
+    for path in paths:
+        if not path.is_file():
+            continue
+        try:
+            document = json.loads(path.read_text())
+        except ValueError as error:
+            raise RelinkError(f"{path}: unreadable ({error})") from error
+        if document.get("schema") != "n64dk-data-sources/1":
+            raise RelinkError(f"{path}: expected schema n64dk-data-sources/1")
+        for row in document.get("sources") or []:
+            if row.get("image") != image:
+                continue
+            name = str(row.get("name") or "").strip()
+            if name in names:
+                raise RelinkError(f"{path}: duplicate data source {name!r}")
+            names.add(name)
+            out.append(_data_target(path, row))
+    return out
+
+
+def _data_target(path: Path, row: dict) -> Target:
+    """Validate one data-source manifest row."""
+    name = str(row.get("name") or "").strip()
+    source = str(row.get("source") or "").strip()
+    root = str(row.get("source_root") or "tree")
+    pipeline = str(row.get("pipeline") or "gnu-as")
+    sections = dict(row.get("sections") or {})
+    if not name or not source or root not in ("tree", "config") or not sections:
+        raise RelinkError(f"{path}: each data source needs name, source, source_root tree|config and sections")
+    bases, owned = {}, {}
+    for section, placement in sections.items():
+        if section == ".text" or not section.startswith(".") or not isinstance(placement, dict):
+            raise RelinkError(f"{path}: {name}: invalid data section {section!r}")
+        address, size = pg._hex(placement.get("vram", "")), pg._hex(placement.get("size", ""))
+        if not address or size <= 0:
+            raise RelinkError(f"{path}: {name}:{section}: vram and positive size are required")
+        bases[section], owned[section] = address, size
+    flags = str(row.get("flags") or "")
+    flags = " ".join([flags, *(f"--section-base={section}:{_hx(address)}"
+                                for section, address in sorted(bases.items()))]).strip()
+    return Target(f"data/{name}", [], "assembly", "generated-data", source, pipeline, flags,
+                  min(bases.values()), 0, owned_sections=owned, source_root=root, data_source=True)
+
+
 def _rooted(flags: list[str], root: Path) -> list[str]:
     """A donor unit's relative include paths are relative to its donor root."""
     def under(value: str) -> str:
@@ -352,7 +413,11 @@ def build_targets(units: list[Target], project: Path, build: Path, cfg, build_fn
     for number, t in enumerate(units):
         if t.reason:
             continue
-        source = (Path(project) / t.file).resolve()
+        base = Path(cfg.project) if t.source_root == "config" else Path(project)
+        source = (base / t.file).resolve()
+        if not source.is_relative_to(base.resolve()):
+            t.reason, t.reason_code = f"source file escapes its {t.source_root} root", "unsafe-source"
+            continue
         if not source.is_file():
             t.reason, t.reason_code = f"source file {t.file} missing", "no-source"
             continue
@@ -369,7 +434,8 @@ def build_targets(units: list[Target], project: Path, build: Path, cfg, build_fn
             continue
         t.pins.update(spec.symbols)
         t.bases.update(spec.section_bases)
-        t.obj = f"obj/{number + 1:04d}_{re.sub(r'[^A-Za-z0-9_]', '_', t.members[0].function)}.o"
+        label = t.members[0].function if t.members else t.key
+        t.obj = f"obj/{number + 1:04d}_{re.sub(r'[^A-Za-z0-9_]', '_', label)}.o"
         (build / t.obj).write_bytes(data)
         objects[number] = data
     return objects
@@ -447,6 +513,8 @@ def raw_unit_pins(units: list[Target], objects: dict[int, bytes], project: Path,
         return {}
     out: dict[str, int] = {}
     for number, t in enumerate(units):
+        if t.data_source:
+            continue
         if number in objects or not t.flags:
             continue
         recorded = origins.get(f"0x{t.vram:08X}") or {}
@@ -877,6 +945,8 @@ def _unit_rows(units: list[Target], objects: dict, layout: Plan, result: Compari
             "\tunplaced_sections\treason"]
     summary: Counter = Counter()
     for number, t in enumerate(units):
+        if t.data_source:
+            continue
         pieces = by_target.get(number, [])
         text = sum(result.written[i] for i in pieces if layout.pieces[i].section == ".text")
         data = sum(result.written[i] for i in pieces if layout.pieces[i].section != ".text")
@@ -962,6 +1032,7 @@ def relink(project, image: str, build, *, data: bytes, delta: int, is_rom: bool,
     _reset(build)
     (build / MARKER).write_text(json.dumps({"schema": SCHEMA, "state": "running"}) + "\n")
     units = targets(members, assumed, read_assumptions(project, image))
+    units.extend(data_targets(project, getattr(cfg, "project", project), image))
     objects = build_targets(units, project, build, cfg, build_fn)
     from_raw = raw_unit_pins(units, objects, project, image)
     layout = plan(units, objects, (start, end), {**from_raw, **declared_symbols(project, image)})
@@ -998,10 +1069,13 @@ def relink(project, image: str, build, *, data: bytes, delta: int, is_rom: bool,
     shutil.rmtree(build / "work", ignore_errors=True)
     coverage = {cls: 0 for cls in CLASSES}
     text_bytes = 0
+    source_data_by_class: Counter = Counter()
     for number, p in enumerate(layout.pieces):
         if p.cls in coverage:
             coverage[p.cls] += result.written[number]
         text_bytes += result.written[number] if p.cls in SOURCE and p.section == ".text" else 0
+        if p.cls in SOURCE and p.section != ".text":
+            source_data_by_class[p.cls] += result.written[number]
     source_bytes = sum(coverage[cls] for cls in SOURCE)
     by_class: Counter = Counter()
     for number, count in enumerate(result.differing):
@@ -1009,6 +1083,7 @@ def relink(project, image: str, build, *, data: bytes, delta: int, is_rom: bool,
             by_class[layout.pieces[number].cls] += count
     outcome = "identical" if result.total == 0 and result.holes == 0 else "different"
     raw_members = sum(len(t.members) for number, t in enumerate(units) if number not in objects)
+    data_sources = [t for t in units if t.data_source]
     blocking = [line for line in diagnostics if _BLOCKING.search(line) and "entry symbol" not in line]
     referenced = [f"{p.obj}({p.section})" for p in layout.pieces if p.referenced]
     blockers = []
@@ -1044,12 +1119,19 @@ def relink(project, image: str, build, *, data: bytes, delta: int, is_rom: bool,
                    ("rom_offset" if is_rom else "image_file_offset"): f"0x{start - delta:X}"},
         "outcome": outcome, "differing_bytes": result.total, "first_difference": first,
         "coverage": coverage, "source_bytes": source_bytes, "source_text_bytes": text_bytes,
-        "source_data_bytes": source_bytes - text_bytes, "raw_bytes": coverage["raw-unit"] + coverage["raw-other"],
+        "source_data_bytes": source_bytes - text_bytes,
+        "source_data_by_class": dict(sorted(source_data_by_class.items())),
+        "raw_bytes": coverage["raw-unit"] + coverage["raw-other"],
         "source_share": round(source_bytes / (end - start), 4),
-        "units": {"in_image": len(members), "objects": len(units), "linked": len(objects),
+        "units": {"in_image": len(members), "objects": len(units) - len(data_sources),
+                  "linked": sum(len(t.members) for number, t in enumerate(units) if number in objects),
                   "raw_members_by_reason": dict(sorted(Counter(t.reason_code for t in units if t.reason
                                                                for _m in t.members).items())),
                   "objects_by_result": dict(sorted(summary.items()))},
+        "data_sources": {"configured": len(data_sources),
+                         "linked": sum(1 for number, t in enumerate(units)
+                                       if t.data_source and number in objects),
+                         "failed": [t.key for t in data_sources if t.reason]},
         "differing_by_class": dict(sorted(by_class.items())),
         "symbols": {"provided": len(layout.provide), "hard": len(layout.hard),
                     "unresolved": _limited(layout.unresolved, limit), "stated": len(layout.stated),

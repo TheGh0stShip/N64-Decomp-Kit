@@ -8,6 +8,7 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from n64dk.elf import R_MIPS_26, R_MIPS_HI16, R_MIPS_LO16, Elf
 from n64dk.match import relink as rl
@@ -58,6 +59,7 @@ def object_b(tail: bytes = b"") -> bytes:                # GNU as aligns .text t
 
 
 OBJECT_C = rl.write_elf([(".text", C_BYTES, ALLOC | EXEC, 4, 0)], [("func_80000420", 0, 8, ".text", 1, 2)])
+DATA_OBJECT = rl.write_elf([(".n64data_80000428", words(1, 2), ALLOC | WRITE, 4, 0)])
 
 
 def unit(function, vram, size, status, kind, file, pipeline="", flags="", **recipe):
@@ -105,6 +107,7 @@ class Fixture:
 
     def run(self, rom=ROM, **options):
         options.setdefault("linker", "kit")
+        options.setdefault("cfg", SimpleNamespace(project=self.project.parent / "config_project"))
         return rl.relink(self.project, "main", self.build, data=rom, delta=DELTA, is_rom=True,
                          rom_sha1=hashlib.sha1(rom).hexdigest(), build_fn=self.build_fn, **options)
 
@@ -160,6 +163,29 @@ class RelinkTest(unittest.TestCase):
         self.assertEqual(report["outcome"], "identical")
         self.assertEqual(report["source_data_bytes"], 4)
         self.assertEqual((self.root / "build" / "relinked.bin").read_bytes(), IMAGE)
+
+    def test_generated_data_source_owns_bytes_without_becoming_a_function(self):
+        fx = Fixture(self.root)
+        generated = self.root / "config_project" / "generated" / "main_data.s"
+        write(generated, ".section .n64data_80000428,\"aw\",@progbits\n.word 1, 2\n")
+        # Extraction may generate both the source and its ownership manifest privately.  This is
+        # what keeps a committed project compatible when later function swaps change the gaps.
+        write(self.root / "config_project" / "manifests" / "data_sources.json", json.dumps({
+            "schema": "n64dk-data-sources/1", "sources": [{
+                "image": "main", "name": "main-data", "source": "generated/main_data.s",
+                "source_root": "config", "pipeline": "gnu-as",
+                "sections": {".n64data_80000428": {"vram": "0x80000428", "size": "0x8"}},
+            }],
+        }))
+        fx.objects["main_data.s"] = DATA_OBJECT
+        report = fx.run(keep_image=True)
+        self.assertEqual(report["outcome"], "identical")
+        self.assertEqual(report["coverage"]["raw-other"], 12)
+        self.assertEqual(report["source_data_bytes"], 12)  # A's 4 plus this object's 8
+        self.assertEqual(report["source_data_by_class"], {"assembly": 8, "exact": 4})
+        self.assertEqual(report["units"]["in_image"], 3)
+        self.assertEqual(report["units"]["linked"], 2)
+        self.assertEqual(report["data_sources"], {"configured": 1, "linked": 1, "failed": []})
 
     def test_first_difference_and_its_owner(self):
         rom = bytearray(ROM)

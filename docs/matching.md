@@ -386,7 +386,7 @@ n64dk match-batch config/us/clean_normalized_units.tsv=kmc config/us/asn64_units
 | Mario Kart 64 | 112 non-`GLOBAL_ASM` libultra C files (`src/os`), IDO 5.3, project flags, **no addresses** | 98 located, **98/98 exact**; 14 not located (data-only units or code absent from this image) |
 | Mario Kart 64 | sweep `guRotateF.c` without address | `ido5.3 -O3 -mips2 -G 0` (project uses `-O3`); deterministic over repeated runs |
 | BattleTanx | permuter on a one-site operand swap of `break_object_into_debris.c` | score 19 -> 0 in 8 candidates |
-| Jeopardy! | fixed-address main-image relink from the generated project | 804/805 catalogue units linked from source; one 328-byte address-assumed unit preserved raw; code, main-image and whole-ROM SHA gates exact; zero overlaps, holes, duplicate definitions or unresolved symbols |
+| Jeopardy! | fixed-address main-image relink from the generated project | 804/805 catalogue units linked from source; one 328-byte address-assumed unit preserved raw; all 184224 non-function bytes regenerated as 115 explicitly placed data sections with 62 symbolic pointer relocations; `raw-other` 0; code, main-image and whole-ROM SHA gates exact |
 
 The project tools re-verify the same manifests with identical pass criteria (relocated
 `.text` equal to the ROM and to the manifest SHA-256); their tools were not run here because
@@ -405,8 +405,11 @@ The Jeopardy! validation exercised this boundary. Twelve KMC/ASN64 recipes requi
 receipt-recorded floating-point pair and load-immediate lanes at fixed addresses. Two `.rodata`
 objects emitted 48 bytes while their receipts proved 44, so the four-byte tails remained extracted.
 One overlapping jump table and seven duplicate donor declarations were corrected at their owners.
-The resulting main image and cartridge are byte-identical, but one 328-byte address-assumed
-function remains raw; the result is therefore not described as fully source-linked.
+The resulting main image and cartridge are byte-identical.  A second inventory-driven relink turns every remaining
+non-function interval into private relocatable data assembly: 184224 bytes in 115 sections, including the recorded
+RSP microcode/data intervals and alignment, with 62 known in-image addresses emitted as symbol relocations.
+`raw-other` is therefore zero.  One 328-byte address-assumed function remains raw, so the result is still not
+described as fully source-linked.
 
 ## Limitations
 
