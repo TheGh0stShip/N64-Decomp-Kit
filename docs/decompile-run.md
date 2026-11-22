@@ -557,3 +557,18 @@ Everything else is in the case store with a status (`near`, `open`, `does-not-bu
 `hard-queue --state <out>/state` prints them grouped by cause for whoever works on them next.
 
 `report.md` and `report.json` summarise the run; `events.jsonl` is the stream of what happened.
+
+## Project relink proof
+
+`decompile-project`, `relink-image` and `relink-cartridge` are a separate validation layer. The
+generated project's provenance records the exact non-text bytes proved by each retained receipt.
+At fixed-address link time an object owns no more than those recorded prefixes; assembler padding
+or an unverified section tail stays extracted. The relinker also reuses the unit's recorded ASN64
+lanes, because a normalizer choice is part of the historical recipe rather than a cosmetic build
+option.
+
+Require both the image digest and an expected-unit/source manifest. A digest alone can pass while
+the project has fallen back to raw bytes for every unit. Reports must count strict C, hand-written
+assembly, generated assembly, assumed/raw units and non-unit extracted bytes independently. The
+Jeopardy! fixed-address replay is recorded in
+[`research/JEOPARDY_LINK_RECONCILIATION.md`](research/JEOPARDY_LINK_RECONCILIATION.md).

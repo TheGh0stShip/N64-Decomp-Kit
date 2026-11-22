@@ -177,6 +177,7 @@ class Member:
     kind: str
     file: str
     recipe: dict
+    owned_sections: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -198,6 +199,7 @@ class Target:
     bases: dict = field(default_factory=dict)           # --section-base= of the recipe (declared)
     assumed_pins: dict = field(default_factory=dict)    # manifests/assumptions.tsv (read from the target)
     assumed_bases: dict = field(default_factory=dict)
+    owned_sections: dict = field(default_factory=dict)     # receipt-proven bytes per non-text section
 
 
 def read_members(project: Path, image: str) -> list[Member]:
@@ -216,7 +218,9 @@ def read_members(project: Path, image: str) -> list[Member]:
         out.append(Member(row.get("unit", ""), row.get("function", ""), pg._hex(row.get("vram", "")),
                           pg._hex(row.get("offset", "")), size, pg._hex(row.get("code_size", ""), size),
                           row.get("status", "raw"), row.get("kind", "none"), row.get("file", ""),
-                          dict(row.get("recipe") or {})))
+                          dict(row.get("recipe") or {}),
+                          {name: (size if isinstance(size, int) else pg._hex(size))
+                           for name, size in dict(row.get("owned_sections") or {}).items()}))
     if not out:
         raise RelinkError(f"{folder}: no unit of image {image}")
     return sorted(out, key=lambda m: (m.vram, m.function))
@@ -296,9 +300,12 @@ def targets(members: list[Member], assumed: str = "raw", assumptions: dict | Non
                                                         else "as" if m.kind in pg.ASSEMBLY_KINDS else "")
             if pipeline == "as" and m.recipe.get("assembler") == pg.ASSEMBLY_RECIPE:
                 pipeline = "gnu-as"         # projects generated before the lane had its own name
-            groups[key] = Target(key, [m], m.status, m.kind, m.file, pipeline, m.recipe.get("flags", ""), vram, slot)
+            groups[key] = Target(key, [m], m.status, m.kind, m.file, pipeline, m.recipe.get("flags", ""), vram,
+                                 slot, owned_sections=dict(m.owned_sections))
         else:
             found.members.append(m)
+            for section, size in m.owned_sections.items():
+                found.owned_sections[section] = max(found.owned_sections.get(section, 0), size)
             if RANK.get(m.status, 3) > RANK.get(found.status, 3):
                 found.status = m.status
     out = sorted(groups.values(), key=lambda t: (t.vram, t.key))
@@ -521,7 +528,12 @@ def plan(units: list[Target], objects: dict[int, bytes], extent: tuple[int, int]
             if how == "scratch":
                 own, cls = 0, "unplaced"
             else:
-                own = 0 if nobits else (min(sec.size, t.slot) if sec.name == ".text" else sec.size)
+                if nobits:
+                    own = 0
+                elif sec.name == ".text":
+                    own = min(sec.size, t.slot)
+                else:
+                    own = min(sec.size, t.owned_sections.get(sec.name, sec.size))
                 cls = t.status
             out.pieces.append(Piece(f".p{len(out.pieces) + 1:05d}", number, t.obj, sec.name, index, base, sec.size,
                                     own, cls, how, nobits, how == "scratch" and index in local_refs))

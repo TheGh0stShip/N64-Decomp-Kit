@@ -1298,13 +1298,17 @@ class TextTests(unittest.TestCase):
             "\ts.d\t$f22,8($sp)\n"
             "\tl.d\t$f20,0($sp)\n"
             "\tl.d\t$f4,0($t0)\n"
+            "\tsdc1\t$f6,16($sp)\n"
+            "\tldc1\t$f8,24($sp)\n"
         )
         out = asn64._apply_enabled_lanes(source, {"KMC-FP-PAIR-WORDS"})
         self.assertEqual(
             out,
             "\ts.s\t$f23,8($sp)\n\ts.s\t$f22,12($sp)\n"
             "\tl.s\t$f21,0($sp)\n\tl.s\t$f20,4($sp)\n"
-            "\tl.s\t$f5,0($t0)\n\tl.s\t$f4,4($t0)\n",
+            "\tl.s\t$f5,0($t0)\n\tl.s\t$f4,4($t0)\n"
+            "\ts.s\t$f7,16($sp)\n\ts.s\t$f6,20($sp)\n"
+            "\tl.s\t$f9,24($sp)\n\tl.s\t$f8,28($sp)\n",
         )
 
     def test_asn64_opt_in_kmc_play_queue_schedule(self):

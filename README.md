@@ -20,7 +20,8 @@ manifests, sources); nothing is hard-coded to one game.
 * **Matching**: build a C source with the original toolchain (KMC GCC, IDO 5.3/7.1, SN GCC),
   compare it relocated against the ROM with classified diffs, sweep pipelines and flags,
   re-verify whole manifests, diagnose the residual mechanism, explain GCC 2.7.x allocator
-  dumps, enforce provenance, and use permutation only for the appropriate residual stage.
+  dumps, enforce provenance, relink at fixed addresses with receipt-bounded non-text ownership,
+  and use permutation only for the appropriate residual stage.
 * **Autonomous tranches**: build interval-correct progress inventories, rank complete remaining
   functions, collect one-call context bundles, and distribute persistent matching sessions
   across functions while stopping exact winners independently.
@@ -343,6 +344,9 @@ report = survey.run(rom)["report"]
   fixed-point rule, budgets, resume, `decompile-status`, what is observational and what is not
 * [docs/claude-integration-audit.md](docs/claude-integration-audit.md): recovered-lab integration
   ledger, accepted/rejected experiments, verification gates and remaining external limitations
+* [docs/research/JEOPARDY_LINK_RECONCILIATION.md](docs/research/JEOPARDY_LINK_RECONCILIATION.md):
+  fixed-address relink validation, ownership corrections and the distinction between a matching
+  cartridge and complete source coverage
 * [docs/tooling-research.md](docs/tooling-research.md): upstream workflow concepts and the
   first-class operations that replace repeated searches, extraction and comparison calls
 * [docs/AUTOMATION_HANDOFF.md](docs/AUTOMATION_HANDOFF.md): operating and reporting

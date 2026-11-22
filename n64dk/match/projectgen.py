@@ -159,6 +159,7 @@ class Unit:
     object: str = ""
     raw_sha256: str | None = None
     receipt: str = "none"
+    owned_sections: dict = field(default_factory=dict)
     notes: list = field(default_factory=list)
     inputs: str = ""
 
@@ -700,20 +701,28 @@ def build_plan(export: Path, *, link_layout: Path | None = None, images: dict | 
         receipt = export / "receipts" / receipt_name(unit.image, unit.function, unit.vram)
         if receipt.is_file() and source_digest:
             try:
-                recorded = (json.loads(receipt.read_text()).get("source") or {}).get("sha256")
+                receipt_data = json.loads(receipt.read_text())
+                recorded = (receipt_data.get("source") or {}).get("sha256")
             except ValueError:
+                receipt_data = {}
                 recorded = None
             if recorded == source_digest:
                 path = "receipts/" + receipt_name(unit.image, unit.function, unit.vram)
                 files[path] = receipt.read_bytes()
                 own.append(path)
                 unit.receipt = "present"
+                unit.owned_sections = {
+                    name: int(section.get("size", 0))
+                    for name, section in ((receipt_data.get("owned") or {}).get("data") or {}).items()
+                    if int(section.get("size", 0)) >= 0
+                }
             else:
                 unit.receipt = "stale"
         inputs = {"row": [unit.image, unit.function, unit.vram, unit.offset, unit.size, unit.code_size, unit.outcome,
                           unit.how, unit.source, unit.distance, unit.reproduced_by, unit.unit_class],
                   "source_sha256": source_digest, "recipe": unit.recipe, "object": unit.object,
-                  "raw_sha256": unit.raw_sha256, "receipt": unit.receipt}
+                  "raw_sha256": unit.raw_sha256, "receipt": unit.receipt,
+                  "owned_sections": unit.owned_sections}
         unit.inputs = _sha(_json(inputs))
         provenance = {"schema": SCHEMA, "credit": CREDIT, "unit": unit.id, "image": unit.image,
                       "function": unit.function, "vram": f"0x{unit.vram:08X}", "offset": f"0x{unit.offset:X}",
@@ -722,6 +731,7 @@ def build_plan(export: Path, *, link_layout: Path | None = None, images: dict | 
                       "reproduced_by": unit.reproduced_by, "unit_class": unit.unit_class,
                       "export_source": unit.source, "file": unit.path, "source_sha256": source_digest,
                       "recipe": unit.recipe, "link_layout_object": unit.object, "receipt": unit.receipt,
+                      "owned_sections": unit.owned_sections,
                       "raw": ({"offset": f"0x{unit.offset:X}", "size": f"0x{unit.size:X}", "sha256": unit.raw_sha256}
                               if unit.status == "raw" else None),
                       "inputs_sha256": unit.inputs}

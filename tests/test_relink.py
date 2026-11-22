@@ -42,6 +42,16 @@ def object_a(callee: str = "func_80000410") -> bytes:
         {".text": [(0, R_MIPS_26, callee), (8, R_MIPS_HI16, "D_80000430"), (12, R_MIPS_LO16, "D_80000430")]})
 
 
+def object_a_with_unowned_data_tail() -> bytes:
+    return rl.write_elf(
+        [(".text", words(0x0C000000, 0, 0x3C020000, 0x8C420000), ALLOC | EXEC, 4, 0),
+         (".data", words(0x11223344, 0xDEADBEEF), ALLOC | WRITE, 4, 0)],
+        [("func_80000400", 0, 16, ".text", 1, 2), ("D_80000430", 0, 4, ".data", 1, 1),
+         ("func_80000410", 0, 0, None, 1, 0)],
+        {".text": [(0, R_MIPS_26, "func_80000410"), (8, R_MIPS_HI16, "D_80000430"),
+                   (12, R_MIPS_LO16, "D_80000430")]})
+
+
 def object_b(tail: bytes = b"") -> bytes:                # GNU as aligns .text to 16
     return rl.write_elf([(".text", words(0x03E00008, 0, 0, 0) + tail, ALLOC | EXEC, 16, 0)],
                         [("func_80000410", 0, 16, ".text", 1, 2)])
@@ -141,6 +151,15 @@ class RelinkTest(unittest.TestCase):
         self.assertEqual(report["coverage"]["raw-unit"], 0)
         self.assertEqual(report["level_blockers"], [])
         self.assertTrue(report["level"].startswith("3 (pinned relink) for image main"))
+
+    def test_receipt_owned_section_size_leaves_unowned_tail_as_extracted_data(self):
+        rows = units()
+        rows[0]["owned_sections"] = {".data": 4}
+        objects = {"func_80000400.c": object_a_with_unowned_data_tail(), "func_80000410.s": object_b()}
+        report = Fixture(self.root, rows, objects=objects).run(keep_image=True)
+        self.assertEqual(report["outcome"], "identical")
+        self.assertEqual(report["source_data_bytes"], 4)
+        self.assertEqual((self.root / "build" / "relinked.bin").read_bytes(), IMAGE)
 
     def test_first_difference_and_its_owner(self):
         rom = bytearray(ROM)

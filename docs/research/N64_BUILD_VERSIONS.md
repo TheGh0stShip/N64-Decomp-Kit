@@ -181,9 +181,10 @@ The first is an F3DEX-family microcode with its version. The second is the older
 
 ## Checked against full decompilations
 
-For five titles the compiler answer has been tested by rebuilding code to identical bytes, which is much stronger than the family column above:
+For six titles the compiler answer has been tested by rebuilding code to identical bytes, which is much stronger than the family column above:
 
 - **Wheel of Fortune (USA):** game code is KMC GCC 2.7.2 with optimisation off; the SDK is the IDO build. The whole cartridge rebuilds byte-identical from source.
+- **Jeopardy! (USA):** game code is predominantly unoptimised KMC GCC 2.7.2 with an IDO-built SDK component. A fixed-address replay linked 804 of 805 catalogued units from source and reproduced both the main image and whole-cartridge SHA-1. One 328-byte address-assumed unit remains extracted, so this is not claimed as a fully source-linked cartridge.
 - **Sesame Street - Elmo's Letter Adventure (USA):** the final catalogue contains 964 functions. The conventional project builds 912 C files and 22 assembly files using KMC GCC 2.7.2 plus SGI IDO 7.1/5.3 for the speech-codec lane. A fresh `make extract` followed by `make`, with the base ROM made unreadable during the build, reproduced SHA-1 `97777ca06f4e8aff8f1e95033cc8d3833be40f76`.
 - **Sesame Street - Elmo's Number Journey (USA):** the final catalogue contains 973 functions. The conventional project builds 921 C files and 22 assembly files with the same mixed KMC/IDO toolchain. The corresponding isolated rebuild reproduced SHA-1 `7195ea96d9fe5de065af61f70d55c92c8ee905e6`.
 - **Madden Football 64 (USA):** game code is KMC GCC 2.7.2 at `-O2`, in several overlays. Partly decompiled.

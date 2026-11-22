@@ -15,3 +15,11 @@ For ByteMatch, also pass `--objdiff build/report.json` and upload it from succes
 ByteMatch displays a missing fuzzy score as zero. Set the score to the verified exact-match percentage as a lower bound, at the report, category, and unit levels. Document that partial matches are unmeasured.
 
 For a verified project relink, commit `progress-linked.tsv` with tab-separated columns `image function vram code_size source_sha256`. Credit only strict C ranges actually placed from compiled objects in a byte-identical linked image. Check the linker's per-unit report and record the ROM digest, exact tool and input revisions, link result, and preserved-input policy. Exclude raw stand-ins and padding from the credited byte count. Keep original object order, source-only reconstruction, and whole-ROM coverage separate.
+
+A matching cartridge digest is necessary but not sufficient for a “fully linked” claim. A project
+may preserve unresolved functions or data from extraction and still reproduce the cartridge. Gate
+publication on the expected number of compiled/assembled units as well as the image digest, and
+fail when an unexpected unit falls back to raw bytes. Publish raw/extracted ranges separately;
+never infer their provenance from a passing SHA gate. Generated disassembly is source-accounted
+assembly, not C, and an address-assumed unit remains outside strict linked credit until its receipt
+has independent symbol authority.

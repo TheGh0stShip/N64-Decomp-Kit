@@ -374,7 +374,7 @@ n64dk match-batch config/us/clean_normalized_units.tsv=kmc config/us/asn64_units
     --status-flags compiler-normalizer-assisted-no-cse-skip-blocks=-fno-cse-skip-blocks --infer-externals
 ```
 
-## Measured results (8 jobs)
+## Measured results (9 jobs)
 
 | Fixture | Input | Result |
 |---|---|---|
@@ -386,10 +386,27 @@ n64dk match-batch config/us/clean_normalized_units.tsv=kmc config/us/asn64_units
 | Mario Kart 64 | 112 non-`GLOBAL_ASM` libultra C files (`src/os`), IDO 5.3, project flags, **no addresses** | 98 located, **98/98 exact**; 14 not located (data-only units or code absent from this image) |
 | Mario Kart 64 | sweep `guRotateF.c` without address | `ido5.3 -O3 -mips2 -G 0` (project uses `-O3`); deterministic over repeated runs |
 | BattleTanx | permuter on a one-site operand swap of `break_object_into_debris.c` | score 19 -> 0 in 8 candidates |
+| Jeopardy! | fixed-address main-image relink from the generated project | 804/805 catalogue units linked from source; one 328-byte address-assumed unit preserved raw; code, main-image and whole-ROM SHA gates exact; zero overlaps, holes, duplicate definitions or unresolved symbols |
 
 The project tools re-verify the same manifests with identical pass criteria (relocated
 `.text` equal to the ROM and to the manifest SHA-256); their tools were not run here because
 they write into the project tree.
+
+## Fixed-address relink ownership
+
+Function-level equality does not prove that an object will remain equal after its sections are
+placed at retail addresses. Compiler assembly can require the same ASN64 rewrite lanes used by
+the original function proof, and an emitted section can include alignment bytes beyond the range
+the receipt actually verified. Generated projects therefore carry each receipt's proven non-text
+section sizes into `provenance/`. `relink-image` owns only that prefix; any unproved tail remains
+extracted data and cannot be silently credited to the object.
+
+The Jeopardy! validation exercised this boundary. Twelve KMC/ASN64 recipes required their
+receipt-recorded floating-point pair and load-immediate lanes at fixed addresses. Two `.rodata`
+objects emitted 48 bytes while their receipts proved 44, so the four-byte tails remained extracted.
+One overlapping jump table and seven duplicate donor declarations were corrected at their owners.
+The resulting main image and cartridge are byte-identical, but one 328-byte address-assumed
+function remains raw; the result is therefore not described as fully source-linked.
 
 ## Limitations
 

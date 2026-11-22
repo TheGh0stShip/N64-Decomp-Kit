@@ -91,3 +91,10 @@ toolchains configured, `compileall`, `n64dk self-test`, operation-schema seriali
 workspace audit and bounded end-to-end trials. The exact command and final counts belong in the
 release commit/CI output; title-wide historical percentages above are deliberately not release
 gates.
+
+The 2026-11-21 Jeopardy! fixed-address reconciliation added another release invariant: an exact
+image or cartridge digest must be paired with an expected linked-unit count. This prevents a
+project wrapper from passing by preserving unexpected raw units. Receipt-proven non-text section
+sizes now bound object ownership, and the same explicit ASN64 lanes used by function verification
+are replayed during fixed-address assembly. The integration passed the 2,299-test suite (77
+skipped, one expected failure) before publication.

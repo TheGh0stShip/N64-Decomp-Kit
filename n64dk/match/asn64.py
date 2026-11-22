@@ -69,11 +69,12 @@ def _expand_memory(identifier: str, operand_text: str, disabled, enabled) -> tup
         high = ((offset - low) >> 16) & 0xFFFF
         return ((f"\t.set noat\n\tlui $at,{high:#x}\n\taddu $at,{base},$at\n"
                  f"\t{identifier} {target},{low}($at)\n\t.set at\n"), 3)
-    if "FP32-PAIR" in enabled and identifier in ("l.d", "s.d") and re.fullmatch(r"\$f\d+", target):
+    if ("FP32-PAIR" in enabled and identifier in ("l.d", "s.d", "ldc1", "sdc1")
+            and re.fullmatch(r"\$f\d+", target)):
         # 32-bit float registers (``-mfp32``): a double is moved a word at a time, the odd register (its
         # high word) first, through one ``lui`` (the title's objects show ``lui $at; lwc1 $f3,lo; lwc1 $f2,lo+4``)
         number = int(target[2:])
-        op = "lwc1" if identifier == "l.d" else "swc1"
+        op = "lwc1" if identifier in ("l.d", "ldc1") else "swc1"
         m = SYM_BASE_RE.match(address)
         if m:
             sym, base = m.group(1), m.group(2)
@@ -2113,13 +2114,13 @@ def _apply_enabled_lanes(source: str, enabled: frozenset[str] | set[str]) -> str
         # to ordinary pointer-based loads/stores as well as stack saves.
         # Keep this opt-in because modern GNU as otherwise emits sdc1/ldc1.
         pattern = re.compile(
-            r"^(?P<i>[ \t]*)(?P<op>[sl])\.d[ \t]+\$f(?P<reg>\d+),"
+            r"^(?P<i>[ \t]*)(?P<op>l\.d|s\.d|ldc1|sdc1)[ \t]+\$f(?P<reg>\d+),"
             r"(?P<offset>-?\d+)\((?P<base>\$[A-Za-z0-9]+)\)\n",
             re.MULTILINE,
         )
 
         def fp_pair_words(match: re.Match[str]) -> str:
-            instruction = "s.s" if match.group("op") == "s" else "l.s"
+            instruction = "s.s" if match.group("op") in ("s.d", "sdc1") else "l.s"
             reg = int(match.group("reg"))
             offset = int(match.group("offset"))
             base = match.group("base")
