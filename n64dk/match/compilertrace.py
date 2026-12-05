@@ -33,6 +33,7 @@ import hashlib
 import math
 import re
 import struct
+from collections import Counter
 from pathlib import Path
 
 SCHEMA = "n64dk.compilertrace/1"
@@ -171,6 +172,21 @@ def parse_rtl(text: str) -> dict[str, list[dict]]:
                 insns.append(row)
         out[name] = insns
     return out
+
+
+def delay_slot_sequences(insns: list[dict]) -> list[dict]:
+    """Summarize the branch or call owning each slot and flag copied instruction UIDs."""
+    counts = Counter(insn["uid"] for insn in insns)
+    sequences: dict[int, list[dict]] = {}
+    for insn in insns:
+        if "sequence_uid" in insn:
+            sequences.setdefault(insn["sequence_uid"], []).append(insn)
+    return [
+        {"owner_uid": members[0]["uid"], "owner_kind": members[0]["kind"],
+         "slots": [{"uid": slot["uid"], "copied": counts[slot["uid"]] > 1} for slot in members[1:]]}
+        for members in sequences.values()
+        if len(members) > 1 and members[0]["kind"] in ("jump_insn", "call_insn")
+    ]
 
 
 _DP = re.compile(r"#\s*(\d+)\s+([A-Za-z_][\w*]*)(?:/(\d+))?")

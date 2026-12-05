@@ -19,7 +19,7 @@ def agent_tools(args):
     from ..match import agenttools as tools
     files = list(args.files)
     opts = dict(flags=args.flags, pipe=args.pipe, show=args.show, lines=args.lines, count=args.count)
-    if args.tool == "regdump" and files and re.fullmatch(r"[lgLsjSrc]+", files[-1]) and not files[-1].endswith(".c"):
+    if args.tool == "regdump" and files and re.fullmatch(r"[lgLsjSrcRJd]+", files[-1]):
         opts["dumps"] = files.pop()
     try:
         if args.session:

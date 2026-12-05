@@ -815,6 +815,19 @@ def tool_regdump(ws, fn, files, opts) -> dict:
             lines.append(f"compile failed: {(proc.stderr or proc.stdout)[-900:]}")
             return dict(lines=lines, dumps={})
         dumps = {p.name: p.read_text(errors="replace") for p in sorted(Path(tmp).glob(unit.name + ".*"))}
+    delay_slots = {}
+    delayed = next((text for name, text in dumps.items() if name.endswith(".dbr")), None)
+    if delayed:
+        from .compilertrace import delay_slot_sequences, parse_rtl
+        for name, insns in parse_rtl(delayed).items():
+            slots = delay_slot_sequences(insns)
+            if slots:
+                delay_slots[name] = slots
+                lines.append(f"==== delay slots for {name}")
+                for sequence in slots:
+                    members = ", ".join(f"UID {slot['uid']}" + (" (copy)" if slot["copied"] else "")
+                                        for slot in sequence["slots"])
+                    lines.append(f"  {sequence['owner_kind']} UID {sequence['owner_uid']} holds {members}")
     for name, text in dumps.items():
         lines.append(f"==== {name}")
         lines += text.splitlines()
@@ -829,7 +842,7 @@ def tool_regdump(ws, fn, files, opts) -> dict:
                              f"-> hard {p.hard_register}")
         except Exception as error:  # noqa: BLE001
             lines.append(f"  (priorities unavailable: {error})")
-    return dict(lines=lines, dumps=list(dumps))
+    return dict(lines=lines, dumps=list(dumps), delay_slots=delay_slots)
 
 
 TYPEDEF = re.compile(r"typedef\s+(?:struct|union)\s*\w*\s*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}\s*(\w+)\s*;", re.S)

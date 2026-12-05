@@ -132,6 +132,9 @@ class ParserTest(unittest.TestCase):
         self.assertEqual([row.get("sequence_uid") for row in insns], [None, 400, 400, None])
         self.assertEqual(insns[2]["regs"], [2, 17])
         self.assertEqual(insns[2]["code"], 181)
+        self.assertEqual(ct.delay_slot_sequences(insns), [
+            {"owner_uid": 12, "owner_kind": "jump_insn", "slots": [{"uid": 17, "copied": True}]},
+        ])
 
     def test_asm(self):
         rows = ct.parse_asm(ASM)["pp_add"]
