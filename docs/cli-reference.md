@@ -1811,6 +1811,9 @@ n64dk match-matrix session_id matrix [--project PROJECT] [--state-root STATE_ROO
 
 Random AST permutation search scored by the relocated instruction diff
 
+If `cpp` is absent from `PATH`, this command uses the configured KMC
+preprocessor when available. This applies to searches and proposal generation.
+
 ```text
 n64dk match-permute source [--rom ROM] [--project PROJECT] [--config CONFIG] [--toolchain-dir TOOLCHAIN_DIR] [--symbols SYMBOLS] [--include INCLUDE] [--normalizer NORMALIZER] [--vram-delta VRAM_DELTA] [--image-name IMAGE_NAME] [--jobs JOBS] --addr ADDR [--size SIZE] [--function FUNCTION] [--pipeline {kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as}] [--flags FLAGS] [--iterations ITERATIONS] [--seed SEED] [--max-mutations MAX_MUTATIONS] [--temperature TEMPERATURE] [--islands ISLANDS] [--keep KEEP] [--out OUT] [--replay-log REPLAY_LOG] [--proposal-log PROPOSAL_LOG] [--parent-score PARENT_SCORE]
 ```

@@ -980,7 +980,7 @@ def match_permute(args):
         generated = permuter.generate_pool(
             Path(args.source).resolve(), syms, cfg.include, args.function, comparison_addr,
             args.iterations, args.seed, args.max_mutations, args.parent_score,
-            Path(args.proposal_log))
+            Path(args.proposal_log), cfg=cfg)
         return {"generated": generated, "proposal_log": args.proposal_log,
                 "compiled": 0}
     res = permuter.permute(Path(args.source).resolve(), spec, cfg, target, comparison_addr, args.size, syms,

@@ -118,6 +118,23 @@ class StdoutOutputTests(unittest.TestCase):
         self.assertEqual(report["results"][0]["error"], "missing.c")
 
 
+class PermuterSetupTests(unittest.TestCase):
+    @unittest.skipUnless(_kmc_root(), "KMC GCC toolchain not configured (N64DK_TOOLCHAIN)")
+    def test_preprocess_uses_kmc_cpp_without_host_cpp(self):
+        from n64dk.match.permuter import prepare
+        from n64dk.match.symbols import SymbolMap
+
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            source = root / "value.c"
+            source.write_text('#include "value.h"\nint value(void) { return VALUE; }\n')
+            (root / "value.h").write_text("#define VALUE 42\n")
+            config = Config(project=root, toolchain_root=_kmc_root())
+            with patch.dict(os.environ, {"PATH": ""}):
+                output = prepare(source, SymbolMap(), [root], "value", 0x80000400, config)
+        self.assertRegex(output.text, r"return 42\s*;")
+
+
 class ImageSelectionTests(unittest.TestCase):
     """F14: same VRAM + size in two images must not be resolved by a ROM-filename regex."""
 

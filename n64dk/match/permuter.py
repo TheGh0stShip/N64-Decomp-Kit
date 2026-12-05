@@ -19,6 +19,7 @@ import hashlib
 import json
 import random
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -58,7 +59,7 @@ class Prepared:
 
 
 def prepare(source: Path, symbols: symmod.SymbolMap, includes: list[Path], function: str | None,
-            vram: int) -> Prepared:
+            vram: int, cfg: Config | None = None) -> Prepared:
     raw = Path(source).read_text(errors="replace")
     extra = symmod.from_source(raw, symbols)
     names: dict[str, int] = dict(extra)
@@ -72,9 +73,15 @@ def prepare(source: Path, symbols: symmod.SymbolMap, includes: list[Path], funct
                 func_name = cname
     stripped = ASM_LABEL.sub("", raw)
     defines = ["-D__attribute__(x)=", "-D__extension__=", "-D__inline__=inline", "-D__asm__(x)="]
+    cpp = shutil.which("cpp")
+    if cpp is None:
+        kmc = cfg.toolchain("kmc") if cfg else None
+        cpp = shutil.which(str(kmc / "cpp")) if kmc else None
+    if cpp is None:
+        raise RuntimeError("preprocessing requires cpp on PATH or the configured KMC preprocessor")
     try:
         from .. import safety
-        proc = safety.run_tool(["cpp", "-P", "-nostdinc", "-undef", *defines, *[f"-I{p}" for p in includes],
+        proc = safety.run_tool([cpp, "-P", "-nostdinc", "-undef", *defines, *[f"-I{p}" for p in includes],
                                 "-I", str(Path(source).parent), "-"], kind="light", input=stripped,
                                capture_output=True, text=True, timeout=120)
     except subprocess.TimeoutExpired as error:
@@ -354,10 +361,10 @@ class PermuteResult:
 
 def generate_pool(source: Path, symbols: symmod.SymbolMap, includes: list[Path],
                   function: str | None, vram: int, count: int, seed: int | None,
-                  max_mutations: int, parent_score: int, output: Path) -> int:
+                  max_mutations: int, parent_score: int, output: Path, cfg: Config | None = None) -> int:
     """Generate unique, uncompiled candidates for an external batch ranker."""
     from pycparser import c_ast, c_generator, c_parser
-    prep = prepare(source, symbols, includes, function, vram)
+    prep = prepare(source, symbols, includes, function, vram, cfg)
     base = c_parser.CParser().parse(prep.text, filename=str(source))
     gen = c_generator.CGenerator()
     rng = random.Random(seed)
@@ -421,7 +428,7 @@ def permute(source: Path, spec: BuildSpec, cfg: Config, target: Target, vram: in
             temperature: float = 0.1, out_dir: Path | None = None,
             replay_log: Path | None = None, islands: int = 1, keep: int = 4) -> PermuteResult:
     from pycparser import c_ast, c_generator, c_parser
-    prep = prepare(source, symbols, includes, function, vram)
+    prep = prepare(source, symbols, includes, function, vram, cfg)
     syms = symbols.copy()
     syms.update(prep.symbols)
     ast = c_parser.CParser().parse(prep.text, filename=str(source))
