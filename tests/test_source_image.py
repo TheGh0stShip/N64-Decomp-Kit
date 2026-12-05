@@ -1,6 +1,7 @@
 import hashlib
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -69,6 +70,23 @@ class SourceImageTests(unittest.TestCase):
             self.run_link(spans, {**objects, "b": write_elf([(".rodata", b"beta", 2, 2, 0)])}, 12)
         with self.assertRaisesRegex(SourceLinkError, "invalid ELF alignment 3"):
             self.run_link(spans, {**objects, "b": write_elf([(".rodata", b"beta", 2, 3, 0)])}, 12)
+
+    def test_output_section_boundary_can_override_native_alignment(self):
+        before = self.span("cpu", self.base, b"code")
+        after = self.span("rsp", self.base + 8, b"boot", alignment_padding=4)
+        objects = {"cpu": write_elf([(".text", b"code", 6, 4, 0)]),
+                   "rsp": write_elf([(".text", b"boot", 6, 16, 0)])}
+        with self.assertRaisesRegex(SourceLinkError, "Aligning 0x80000404 to 16 bytes"):
+            self.run_link([before, after], objects, 12)
+        rsp = replace(after, output_alignment=8)
+        self.assertEqual(self.run_link([before, rsp], objects, 12), b"code\0\0\0\0boot")
+        with self.assertRaisesRegex(SourceLinkError, "output alignment requires padding"):
+            self.run_link([before, replace(after, output_alignment=3)], objects, 12)
+        with self.assertRaisesRegex(SourceLinkError, "output alignment requires padding"):
+            self.run_link([before, replace(rsp, alignment_padding=0)], objects, 12)
+        extended = {**objects, "cpu": write_elf([(".text", b"code\0\0\0\0", 6, 4, 0)])}
+        with self.assertRaisesRegex(SourceLinkError, "compiled size of 0x8 and a declared size of 0x4"):
+            self.run_link([before, rsp], extended, 12)
 
     def test_extra_section_must_match_linked_image_bytes(self):
         code = b"code"

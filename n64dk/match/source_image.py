@@ -55,6 +55,8 @@ class SourceSpan:
     section: str = ".text"
     shared_prefix: int = 0
     alignment_padding: int = 0
+    # A declared output-section boundary can differ from the input ELF alignment.
+    output_alignment: int | None = None
 
     @property
     def owned_start(self) -> int:
@@ -78,6 +80,10 @@ def gaps(start: int, size: int, spans: list[SourceSpan]) -> list[tuple[int, int]
         if span.alignment_padding and (span.alignment_padding < 0 or span.shared_prefix or previous is None
                                        or previous.section != span.section or owned != cursor):
             raise SourceLinkError(f"{unit.name}: alignment padding requires an adjacent section of the same kind")
+        if span.output_alignment is not None:
+            alignment = span.output_alignment
+            if not span.alignment_padding or alignment < 2 or alignment & (alignment - 1):
+                raise SourceLinkError(f"{unit.name}: output alignment requires padding and a power-of-two boundary")
         if cursor < owned:
             uncovered.append((cursor, owned))
         cursor = unit.vram + unit.size
@@ -204,13 +210,14 @@ def link_windows(windows: tuple[tuple[int, int], ...], spans: list[SourceSpan], 
                 if not span.alignment_padding:
                     continue
                 predecessor, native_size = by_end[span.owned_start]
-                alignment = elf.section(primary).align
+                native_alignment = elf.section(primary).align
+                alignment = span.output_alignment if span.output_alignment is not None else native_alignment
                 error = f"{span.unit.name}: compiled sections do not account for alignment padding"
                 if native_size != predecessor.size:
                     raise SourceLinkError(f"{error}. {predecessor.name} has a compiled size of 0x{native_size:X} "
                                           f"and a declared size of 0x{predecessor.size:X}")
-                if alignment <= 0 or alignment & (alignment - 1):
-                    raise SourceLinkError(f"{error}. {primary} has invalid ELF alignment {alignment}")
+                if native_alignment <= 0 or native_alignment & (native_alignment - 1):
+                    raise SourceLinkError(f"{error}. {primary} has invalid ELF alignment {native_alignment}")
                 aligned_start = span.owned_start + (-span.owned_start % alignment)
                 if aligned_start != span.unit.vram:
                     raise SourceLinkError(f"{error}. Aligning 0x{span.owned_start:08X} to {alignment} bytes "
