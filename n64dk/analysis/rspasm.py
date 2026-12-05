@@ -13,7 +13,8 @@ Text format (the assembler accepts exactly what the disassembler writes)
 * Vector compute ops: ``vmulf $vd, $vs, $vt[e]``.  The element is the hardware's 4-bit field in its
   usual names: none (0), ``[e1]`` (1), ``[0q] [1q]`` (2, 3), ``[0h]``..``[3h]`` (4..7), ``[0]``..``[7]``
   (8..15); ``[eN]`` is accepted for any N.  Single-lane ops: ``vrcp $vd[de], $vt[e]`` with ``de``
-  0..7 (the ``vs`` field).  ``vnop`` has no operands.
+  0..7 (the low bits of the ``vs`` field). A destination suffix such as ``[e11]``
+  preserves all five encoded bits and addresses lane 3. ``vnop`` has no operands.
 * ``mfc2/mtc2 $rt, $vs[b]``: ``b`` is the byte element 0..15.  LWC2/SWC2: ``lqv $vt[b], OFF($base)``
   with ``b`` the byte element and ``OFF`` in bytes (the 7-bit field times the access size).
 * Branch targets are absolute addresses in the listing's address space (``.org`` + 4 * index),
@@ -184,9 +185,8 @@ def _operands(fmt: str, w: int, pc: int) -> str:
     if fmt == "V3":
         return f"$v{sa}, $v{rd}, $v{rt}{LANE[e]}"
     if fmt == "V2":
-        if rd > 7:
-            _raw(f"single-lane destination element {rd}")
-        return f"$v{sa}[{rd}], $v{rt}{LANE[e]}"
+        destination = str(rd) if rd < 8 else f"e{rd}"
+        return f"$v{sa}[{destination}], $v{rt}{LANE[e]}"
     if fmt == "V0":
         return ""
     off = w & 0x7F                                                       # VMEM
@@ -376,7 +376,8 @@ def encode(line: str, pc: int = 0) -> int:
         return w | _lane(e) << 21 | vt << 16 | vs << 11 | vd << 6
     if fmt == "V2":
         (vd, de), (vt, e) = map(_vreg, ops)
-        return w | _lane(e) << 21 | vt << 16 | _index(de, 7) << 11 | vd << 6
+        destination = _index(de[1:], 31) if de and de.startswith("e") else _index(de, 7)
+        return w | _lane(e) << 21 | vt << 16 | destination << 11 | vd << 6
     if fmt == "V0":
         return w
     (vt, b), (off, base) = _vreg(ops[0]), _mem(ops[1])                   # VMEM

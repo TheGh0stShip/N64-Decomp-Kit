@@ -156,7 +156,6 @@ class RawTest(unittest.TestCase):
         (0x40200000, "cop0 rs 0x01"),
         (0x40088000, "cop0 register 16"),
         (0x48401800, "cop2 control register 3"),
-        (vec(0x30, 1, 8, 2, 8), "single-lane destination element 8"),
         (0x01 << 26 | 2 << 16, "regimm 0x02"),
         (r(0x00, rs=1, rt=2, rd=3, sa=4), "fields outside the canonical encoding"),
         (r(0x08, rs=31, rd=1), "fields outside the canonical encoding"),
@@ -232,11 +231,21 @@ class CpuFixtureTest(unittest.TestCase):
 
 
 class AssemblerTest(unittest.TestCase):
+    def test_preserves_single_lane_destination_alias_bits(self):
+        for function in range(0x30, 0x37):
+            for destination in (0, 7, 8, 11, 16, 31):
+                word = vec(function, 1, destination, 2, 8)
+                operand = str(destination) if destination < 8 else f"e{destination}"
+                text = rspasm.decode(word)
+                self.assertIn(f"$v1[{operand}], $v2[0]", text)
+                self.assertEqual(rspasm.encode(text), word)
+
     def test_rejects(self):
         for line, pc in (("lqv $v1[0], 0x8($2)", 0), ("lqv $v1[0], 0x400($2)", 0), ("frob $1", 0),
                          ("addu $1, $2, $32", 0), ("beq $1, $2, 0x102", 0), ("beq $1, $2, 0x40000", 0),
                          ("vadd $v1[0], $v2, $v3", 0), ("vmulf $v1, $v2, $v3[8]", 0),
-                         ("vrcp $v1[8], $v2[0]", 0), ("mfc0 $1, $c16", 0), ("cfc2 $1, $vcx", 0),
+                         ("vrcp $v1[8], $v2[0]", 0), ("vrcp $v1[e32], $v2[0]", 0),
+                         ("mfc0 $1, $c16", 0), ("cfc2 $1, $vcx", 0),
                          ("j 0x1002", 0), ("addiu $1, $1, 0x8000", 0), ("jr $1, $2", 0)):
             with self.assertRaises(rspasm.AsmError, msg=line):
                 rspasm.encode(line, pc)
