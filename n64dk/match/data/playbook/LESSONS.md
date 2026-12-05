@@ -38,6 +38,8 @@
 - When a compiled routine emits literal data in a different image range, verify that placement as well
   as the text. A separately owned typed data object can share string definitions with the routine's
   local array initializers and provide those bytes to a source-only link.
+- Give compiler-generated switch tables their own link placements and digests while retaining the
+  same C owner. Rebuild both its code and data so the linker can check the table's actual targets.
 - Feed the matcher an independently mapped companion image when an overlay references a literal pool
   stored in the resident program. Verify the text against the raw overlay and use the companion only
   for initialized sections outside that overlay's image.
