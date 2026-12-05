@@ -1603,6 +1603,9 @@ n64dk match source [--rom ROM] [--project PROJECT] [--config CONFIG] [--toolchai
 
 Rebuild and verify every unit of one or more matching manifests in parallel
 
+If any unit fails exact verification, the command exits with status 1 in both
+text and JSON formats. JSON output still includes all unit results.
+
 ```text
 n64dk match-batch MANIFEST[=PIPELINE] [MANIFEST[=PIPELINE] ...] [--rom ROM] [--project PROJECT] [--config CONFIG] [--toolchain-dir TOOLCHAIN_DIR] [--symbols SYMBOLS] [--include INCLUDE] [--normalizer NORMALIZER] [--vram-delta VRAM_DELTA] [--image-name IMAGE_NAME] [--jobs JOBS] [--kmc-lane {hook,builtin,as,asn64}] [--source-template SOURCE_TEMPLATE] [--flags FLAGS] [--status-flags STATUS=FLAGS] [--rodata-map RODATA_MAP] [--infer-externals] [--only ONLY]
 ```

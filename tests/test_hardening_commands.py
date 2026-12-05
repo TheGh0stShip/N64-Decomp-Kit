@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import redirect_stdout
+import io
+import json
 import os
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from n64dk.match.engine import Outcome
 from n64dk.match.pipeline import BuildSpec
@@ -84,6 +88,34 @@ class StdoutOutputTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             transform_apply(argparse.Namespace(source="a.c", output="-", proposal="p.json", inverse=None,
                                                max_edits=1, max_changed_characters=1))
+
+
+    def test_failed_batch_json_includes_results_and_fails_the_gate(self):
+        from n64dk.cli import main
+        from n64dk.match.engine import Target
+
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            manifest = root / "units.tsv"
+            manifest.write_text("0x1000\t0x8\tsrc/missing.c\t-O2\n")
+            config = Config(project=root, toolchain_root=root / ".toolchain")
+            target = Target(b"", 0x7FFFF400, (0, 0))
+            failed = Outcome("src/missing.c", 0x80000400, 8,
+                             BuildSpec("kmc+builtin", ["-O2"]), error="missing.c")
+            stdout = io.StringIO()
+            with (
+                patch("n64dk.commands.match._setup", return_value=(config, target, {}, [])),
+                patch("n64dk.commands.match.batch", return_value=[failed]),
+                patch("n64dk.commands.match.inventorymod.build", return_value={}),
+                patch("n64dk.match.verification_store.record", return_value=0),
+                redirect_stdout(stdout),
+            ):
+                status = main(["--format", "json", "match-batch", f"{manifest}=kmc+builtin"])
+
+        report = json.loads(stdout.getvalue())
+        self.assertEqual(status, 1)
+        self.assertEqual(report["failed"], 1)
+        self.assertEqual(report["results"][0]["error"], "missing.c")
 
 
 class ImageSelectionTests(unittest.TestCase):

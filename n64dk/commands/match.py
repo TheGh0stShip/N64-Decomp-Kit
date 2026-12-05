@@ -13,7 +13,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from ..cli import command
+from ..cli import command, emit
 from ..match import manifest as manmod
 from ..match import symbols as symmod
 from ..match.engine import Target, batch, default_pipelines, manifest_row, match_source, sweep
@@ -928,7 +928,8 @@ def match_batch(args):
                "symbol_files": [str(f) for f in sym_files]}
     if args.format == "json":
         summary["results"] = [o.as_dict() for o in outs]
-        return summary
+        emit(summary, args.format)
+        return 1 if summary["failed"] else 0
     if sys.stderr.isatty():
         print(file=sys.stderr)
     lines = [f"{'MATCH' if o.exact else 'ASSUM' if o.exploratory_exact else 'FAIL '} [{o.spec.pipeline}] {o.name}: 0x{o.vram:08X} (0x{o.size:X} bytes)"
