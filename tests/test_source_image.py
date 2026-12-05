@@ -69,6 +69,22 @@ class SourceImageTests(unittest.TestCase):
         with self.assertRaisesRegex(SourceLinkError, "undefined symbol"):
             self.run_link([span], {"a": blob}, 4, SymbolMap({"other": 1}))
 
+    def test_reports_missing_bindings_across_sections_and_units(self):
+        spans = [self.span("a", self.base, bytes(8), **{".rodata": self.base - 4}),
+                 self.span("b", self.base + 8, bytes(4))]
+        a = write_elf([(".text", bytes(8), 6, 4, 0), (".rodata", bytes(4), 2, 4, 0)],
+                      [("callee", 0, 0, None, 1, 2), ("table", 0, 0, None, 1, 1)],
+                      {".text": [(0, R_MIPS_32, "callee"), (4, R_MIPS_32, "callee")],
+                       ".rodata": [(0, R_MIPS_32, "table")]})
+        b = write_elf([(".text", bytes(4), 6, 4, 0)], [("state", 0, 0, None, 1, 1)],
+                      {".text": [(0, R_MIPS_32, "state")]})
+        with self.assertRaises(SourceLinkError) as failure:
+            self.run_link(spans, {"a": a, "b": b}, 12)
+        message = str(failure.exception)
+        self.assertEqual(message.count("undefined symbol callee"), 1)
+        self.assertIn("a@0x80000400: .rodata: undefined symbol table", message)
+        self.assertIn("b@0x80000408: .text: undefined symbol state", message)
+
     def test_short_section_cannot_synthesize_owned_zero_bytes(self):
         span = self.span("a", self.base, b"code" + bytes(4))
         blob = write_elf([(".text", b"code", 6, 4, 0)])

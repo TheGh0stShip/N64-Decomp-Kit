@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from ..elf import Elf
+from ..elf import Elf, GP_RELATIVE, GP_SYMBOL, Section
 from .compare import ALIASES, COMPARED
 from .manifest import Unit
 from .pipeline import BuildError, build
@@ -63,14 +63,19 @@ def _prepare(span: SourceSpan, cfg: Config, work: Path) -> tuple[Elf, dict[str, 
     return elf, bases, section.name
 
 
-def _relocate(elf: Elf, section: str, bases: dict[str, int], symbols: dict[str, int]) -> bytes:
-    for _, _, index, _ in elf.relocations(elf.section(section)):
+def _binding_errors(elf: Elf, section: Section, bases: dict[str, int], symbols: dict[str, int]) -> set[str]:
+    errors = set()
+    for _, kind, index, _ in elf.relocations(section):
         symbol = elf.symbols[index]
         if 0 < symbol.section < len(elf.sections):
             name = elf.sections[symbol.section].name
             if name not in bases:
-                raise SourceLinkError(f"{section} refers to an unplaced {name}")
-    return elf.relocate(section, bases, symbols)
+                errors.add(f"refers to an unplaced {name}")
+        elif symbol.section != 0xFFF1 and symbol.name not in symbols:
+            errors.add(f"undefined symbol {symbol.name}")
+        if kind in GP_RELATIVE and GP_SYMBOL not in symbols:
+            errors.add(f"undefined symbol {GP_SYMBOL}")
+    return errors
 
 
 def link_image(start: int, size: int, spans: list[SourceSpan], cfg: Config,
@@ -108,11 +113,26 @@ def link_image(start: int, size: int, spans: list[SourceSpan], cfg: Config,
             if len(addresses) == 1:
                 known.setdefault(name, next(iter(addresses)))
 
+        errors = []
+        for span, elf, bases, primary in objects:
+            unit = span.unit
+            pinned = {**known, **unit.spec.symbols}
+            for section in elf.sections:
+                if not section.data or section.name not in (primary, *COMPARED, ".rdata", ".text"):
+                    continue
+                if section.name not in bases:
+                    errors.append(f"{unit.name}@0x{unit.vram:X}: unplaced initialized {section.name}")
+                    continue
+                for error in sorted(_binding_errors(elf, section, bases, pinned)):
+                    errors.append(f"{unit.name}@0x{unit.vram:X}: {section.name}: {error}")
+        if errors:
+            raise SourceLinkError("incomplete relocation declarations:\n  " + "\n  ".join(errors))
+
         for span, elf, bases, primary in objects:
             unit = span.unit
             pinned = {**known, **unit.spec.symbols}
             try:
-                data = _relocate(elf, primary, bases, pinned)
+                data = elf.relocate(primary, bases, pinned)
                 difference = len(data) - unit.size
                 if not 0 <= difference <= 15 or any(data[unit.size:]):
                     raise SourceLinkError(f"{primary} length 0x{len(data):X} disagrees with owned size")
@@ -129,14 +149,12 @@ def link_image(start: int, size: int, spans: list[SourceSpan], cfg: Config,
                         continue
                     if section.name not in (*COMPARED, ".rdata", ".text"):
                         continue
-                    if section.name not in bases:
-                        raise SourceLinkError(f"unplaced initialized {section.name}")
                     owned = unit.section_sizes.get(
                         section.name, unit.section_sizes.get(ALIASES.get(section.name), section.size)
                     )
                     if not 0 < owned <= section.size:
                         raise SourceLinkError(f"invalid ownership size for {section.name}")
-                    section_data = _relocate(elf, section.name, bases, pinned)
+                    section_data = elf.relocate(section.name, bases, pinned)
                     if any(section_data[owned:]):
                         raise SourceLinkError(f"nonzero bytes beyond owned {section.name}")
                     extra.append((unit.name, section.name, bases[section.name], section_data[:owned]))
