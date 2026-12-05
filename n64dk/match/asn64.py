@@ -2672,7 +2672,11 @@ def convert(source: str, disabled: frozenset[str] | set[str] = frozenset(),
                     single = identifier == "li.s"
                     if single:
                         load = f"\tlwc1 {ops[0]}, %lo({sym})($at)\n"
-                    elif "KMC-LID-PAIR" in enabled:
+                    elif "KMC-LID-PAIR" in enabled or "FP32-PAIR" in enabled:
+                        # This load is synthesized after the generic memory
+                        # expansion pass.  Apply the generic FP32-pair lane
+                        # here too, so generated literals cannot remain an
+                        # ``ldc1`` while input double loads become word pairs.
                         number = int(ops[0][2:])
                         load = (
                             f"\tlwc1 $f{number + 1}, %lo({sym})($at)\n"

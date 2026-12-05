@@ -1508,6 +1508,12 @@ class TextTests(unittest.TestCase):
         self.assertIn("\tlwc1 $f6, %lo(RODATA_SYM_0+4)($at)\n", out)
         self.assertNotIn("\tldc1 ", out)
 
+    def test_asn64_fp32_pair_expands_generated_double_literal(self):
+        out = asn64.convert("\tli.d\t$f0,5.0e-1\n", enabled={"FP32-PAIR"})
+        self.assertIn("\tlwc1 $f1, %lo(RODATA_SYM_0)($at)\n", out)
+        self.assertIn("\tlwc1 $f0, %lo(RODATA_SYM_0+4)($at)\n", out)
+        self.assertNotIn("\tldc1 ", out)
+
     def test_asn64_mfp32_does_not_enable_title_specific_double_layout(self):
         source = "# Cc1 arguments: -mips3 -mfp32\n\n\tli.d\t$f6,5.0e-1\n"
         out = asn64.convert(source)
