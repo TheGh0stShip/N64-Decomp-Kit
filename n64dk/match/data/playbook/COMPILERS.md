@@ -22,6 +22,11 @@ those). Try both lanes for every function; a unit already covered by an assembly
   flag constant. The same routine declared `void` can use `v0` for that constant instead.
 - Loop forms compile differently: `for`, `while`, `do {} while`, `while (1) { if (!c) break; }`. A test at the
   bottom with a jump into it is `while`/`for`; a test copied to the top (folded entry test) is a top-tested loop.
+  If a polling loop already matches except for an inverted branch and a retargeted
+  back edge, try expressing the unconditional back edge as `while (1)` with the
+  existing entry label inside the loop. This can preserve branch orientation in
+  the delay-slot pass. Keep the same volatile read order and verify both branch
+  destinations before comparing bytes.
 - An unexplained 8-byte stack frame with nothing stored comes from a top-tested `for`/`while` loop (the folded
   entry test leaves a `use`), or from a struct copy through a slot, or a u32 index compared as (u16); KMC frames
   are often 8 bytes larger than the sum of the locals. N*16 extra bytes: N inlined calls of a static helper.
