@@ -80,6 +80,35 @@ class SolverTest(unittest.TestCase):
         self.assertTrue(hits, (kind, to, kinds(self.ops)))
         return hits[0]
 
+    def test_global_load_before_frame_is_an_advisory_hint(self):
+        entry, frame = BASE + 8, BASE + 16
+        high = (15 << 26) | (A0 << 16) | 0x8008
+        body = [addiu(SP, SP, -16), addu(V0, A0, ZERO), JR_RA, addiu(SP, SP, 16)]
+        rows = [("previous", BASE, 8), ("callback", frame, 16)]
+        layout = {BASE: [JR_RA, NOP], entry: [high, lw(A0, 20, A0)], frame: body,
+                  BASE + 0x40: [entry]}
+        stats = {}
+        operations = b.solve(image(layout), rows, stats=stats)
+        self.assertEqual(operations, [])
+        self.assertEqual(stats["preframe_load_hints"], [{
+            "function": "callback", "candidate": b.hx(entry), "catalogued": b.hx(frame),
+            "register": "$a0", "use": "live at entry", "calls": [],
+            "pointer_words": [{"image": 0, "site": b.hx(BASE + 0x40)}],
+        }])
+        layout[frame] = [addiu(SP, SP, -16), addiu(A0, ZERO, 1), JR_RA, addiu(SP, SP, 16)]
+        b.solve(image(layout), rows, stats=stats)
+        self.assertEqual(stats["preframe_load_hints"], [])
+
+    def test_preframe_candidate_skips_a_control_transfer_delay_slot(self):
+        entry, frame = BASE + 8, BASE + 16
+        high = (15 << 26) | (A0 << 16) | 0x8008
+        rows = [("previous", BASE, 8), ("callback", frame, 16)]
+        layout = {BASE: [JR_RA, beq(A0, ZERO, BASE + 4, entry)], entry: [high, lw(A0, 20, A0)],
+                  frame: [addiu(SP, SP, -16), addu(V0, A0, ZERO), JR_RA, addiu(SP, SP, 16)]}
+        stats = {}
+        b.solve(image(layout), rows, stats=stats)
+        self.assertEqual(stats["preframe_load_hints"], [])
+
     def test_merge_chain_closed(self):
         merge = self.op("merge")
         self.assertEqual(merge["absorbed"], ["func_B1", "func_B2"])

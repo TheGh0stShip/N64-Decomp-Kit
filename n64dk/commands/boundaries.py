@@ -90,6 +90,13 @@ def boundary_solve(args):
           f"blocked {info['blocked']}")
     print(f"  padding kept inside verified units: {stats['padding_kept_by_verified_unit']}; jal-like words outside "
           f"catalogued code ignored: {stats['call_sites_outside_code']}")
+    hints = stats["preframe_load_hints"]
+    if hints:
+        print(f"  possible entry loads before the stack frame: {len(hints)}")
+        for hint in hints[:args.show]:
+            print(f"  {hint['function']} at {hint['catalogued']}: try {hint['candidate']} "
+                  f"({hint['register']} {hint['use']}, {len(hint['calls'])} calls, "
+                  f"{len(hint['pointer_words'])} pointer-like words)")
     for op in [o for o in ops if o["status"] == "blocked" and o["confidence"] >= args.min_confidence][:20]:
         print(f"  BLOCKED {op['id']} {op['kind']}{':' + op['to'] if op.get('to') else ''} "
               f"{', '.join(r['name'] for r in op['remove'] or [op.get('target', {'name': '?'})])} by "

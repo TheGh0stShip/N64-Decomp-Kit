@@ -258,6 +258,54 @@ def call_stub(image: "Image", vram: int, size: int) -> tuple[int, int] | None:
 _RA_RETURN, _SP_FROM_FP = 0x03E00008, (0x03C0E821, 0x03C0E825, 0x03C0E82D)     # jr $ra; move $sp, $fp
 
 
+def _preframe_load_hints(image: Image, facts: list[Facts], also: list[Image],
+                         calls: dict[int, list[int]], slots: set[int]) -> list[dict]:
+    """Report plausible global loads before a catalogued frame without changing ownership."""
+    candidates = {}
+    for previous, current in zip(facts, facts[1:]):
+        start = current.vram - 8
+        if previous.end != start or current.calls or image.word(start - 8) != _RA_RETURN:
+            continue
+        delay = flowmod.decode(image.bytes(start - 4, 4), start - 4)[0]
+        if delay.control or delay.op == ".word" or _closed(previous.flow):
+            continue
+        high, load, frame = (image.word(address) for address in (start, start + 4, current.vram))
+        if None in (high, load, frame) or high >> 26 != 15 or frame >> 16 != 0x27BD or not frame & 0x8000:
+            continue
+        base, register = (load >> 21) & 31, (load >> 16) & 31
+        if (not base or (high >> 16) & 31 != base or load >> 26 not in (32, 33, 35, 36, 37)
+                or register not in (flowmod.ARGS | flowmod.TEMPS)):
+            continue
+        use = "live at entry"
+        if register not in current.flow.live_in:
+            # The frame analysis has no callee signature, so a load into an argument
+            # register can appear dead if the only consumer is the first call.
+            first = next((ins for ins in current.flow.insns if ins.control or register in ins.defs), None)
+            if (register not in flowmod.ARGS or first is None or first.kind != "call"
+                    or first.index + 1 >= len(current.flow.insns)
+                    or register in current.flow.insns[first.index + 1].defs):
+                continue
+            use = "available at first call"
+        candidates[start] = {"function": current.name, "candidate": hx(start), "catalogued": hx(current.vram),
+                             "register": flowmod.reg_name(register), "use": use,
+                             "calls": [hx(site) for site in calls.get(start, [])], "pointer_words": []}
+    if not candidates:
+        return []
+    # Words in the primary text include jump tables and instruction encodings. Additional
+    # images may contain resident dispatch tables and their words are reported as candidates.
+    text_start, text_end = facts[0].vram, max(fact.end for fact in facts)
+    for index, view in enumerate([image, *also]):
+        for offset, (word,) in enumerate(struct.iter_unpack(">I", view.data[:len(view.data) & ~3])):
+            if word not in candidates:
+                continue
+            site = view.delta + 4 * offset
+            if index == 0 and (text_start <= site < text_end or site in slots):
+                continue
+            candidates[word]["pointer_words"].append({"image": index, "site": hx(site)})
+    return [hint for hint in candidates.values()
+            if hint["use"] == "live at entry" or hint["calls"] or hint["pointer_words"]]
+
+
 def unreachable_epilogue(owner_words: list[int], piece_words: list[int]) -> str | None:
     """Why ``piece_words`` are the epilogue of the function ``owner_words`` that nothing reaches, or None.
 
@@ -312,14 +360,15 @@ def solve(image: Image, catalogue: list[Row], also: list[Image] = (), verified: 
     function (no shrink).  ``name_format``/``name_shift`` name new rows (``name_shift`` converts
     an image address to the catalogue's address space for the name)."""
     verified = verified or Verified()
+    stats = stats if stats is not None else {}
+    stats.setdefault("padding_kept_by_verified_unit", 0)
+    stats.setdefault("call_sites_outside_code", 0)
+    stats["preframe_load_hints"] = []
     rows = sorted({r for r in catalogue if r[2] > 0 and image.lo <= r[1] and r[1] + r[2] <= image.hi},
                   key=lambda r: r[1])
     if not rows:
         return []
     lo, hi = extent or (rows[0][1], max(r[1] + r[2] for r in rows))
-    stats = stats if stats is not None else {}
-    stats.setdefault("padding_kept_by_verified_unit", 0)
-    stats.setdefault("call_sites_outside_code", 0)
     # call sites in this image count only inside catalogued rows (a whole ROM holds data and
     # compressed segments whose words can look like ``jal``); other images are trusted whole
     code_starts = [r[1] for r in rows]
@@ -344,6 +393,10 @@ def solve(image: Image, catalogue: list[Row], also: list[Image] = (), verified: 
         audit_items[start.vram] = start
     # audit truncates entry evidence to 4 items; that is enough to know there is some
     facts = [Facts(r, image, calls.get(r[1], []), audit_items.get(r[1])) for r in rows]
+    hints = _preframe_load_hints(image, facts, also, calls, slots)
+    stats["preframe_load_hints"] = hints
+    frame_hints = {int(hint["catalogued"], 16) for hint in hints}
+    head_hints = {int(hint["candidate"], 16) for hint in hints}
     by_start = {f.vram: f for f in facts}
     starts = [f.vram for f in facts]
     name = lambda v: name_format.format(vram=v + name_shift)   # noqa: E731
@@ -387,7 +440,8 @@ def solve(image: Image, catalogue: list[Row], also: list[Image] = (), verified: 
             k += 1
             continue
         chain, end, j = [], owner.end, k + 1
-        while j < len(facts) and facts[j].fragment and bridge(end, facts[j].vram):
+        while (j < len(facts) and facts[j].fragment and facts[j].vram not in frame_hints
+               and bridge(end, facts[j].vram)):
             chain.append(facts[j])
             end = facts[j].end
             j += 1
@@ -440,7 +494,8 @@ def solve(image: Image, catalogue: list[Row], also: list[Image] = (), verified: 
         merged = image.flow(owner.vram, end - owner.vram)
         open_ = _closed(merged)
         extended = []
-        while open_ and j < len(facts) and not facts[j].entry and bridge(end, facts[j].vram) and len(extended) < 16:
+        while (open_ and j < len(facts) and not facts[j].entry and facts[j].vram not in frame_hints
+               and bridge(end, facts[j].vram) and len(extended) < 16):
             targets, falls = _open_targets(merged)
             if not falls and not any(facts[j].vram <= t < facts[j].end for t in targets):
                 break
@@ -601,7 +656,7 @@ def solve(image: Image, catalogue: list[Row], also: list[Image] = (), verified: 
 
     # --- missing entries: jal targets with no containing row
     for target in sorted(calls):
-        if target & 3 or target in by_start:
+        if target & 3 or target in by_start or target in head_hints:
             continue
         k = bisect.bisect_right(starts, target) - 1
         if k >= 0 and facts[k].vram <= target < facts[k].end:

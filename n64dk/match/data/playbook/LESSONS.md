@@ -49,6 +49,9 @@
   local array initializers and provide those bytes to a source-only link.
 - Give compiler-generated switch tables their own link placements and digests while retaining the
   same C owner. Rebuild both its code and data so the linker can check the table's actual targets.
+- To test a fixed compression recipe, pack from isolated payload fixtures with the reference image
+  absent. Mutate a literal with no dependent copies and check the predicted hash. A shared literal
+  requires changing its dependent bytes as well, otherwise a copy comparison should fail.
 - Feed the matcher an independently mapped companion image when an overlay references a literal pool
   stored in the resident program. Verify the text against the raw overlay and use the companion only
   for initialized sections outside that overlay's image.
@@ -67,17 +70,25 @@
 - When a batch reproduces the target bytes with undeclared symbols, verify the addresses independently.
   The initialized-data ledger can supply addresses for libultra queue globals while preserving the
   source and compiler flags.
+- Keep a decoded address and access width separate from the identity and extent of the object being
+  accessed. A single byte load can establish its operand address without proving a larger BSS field
+  or an independent relocation binding.
 - A function catalogued a few words late (after padding, its prologue left out) looks like a fragment of the
   function before it: check `boundary` and verify the whole function from its prologue, never merge it backward.
 - Check dispatch table pointers as well as direct calls when locating a function entry. One or two global
   loads can precede the stack adjustment and initialize a local used later. Verify the full range at the
   dispatch target, including any initialized sections, before retiring the partial match.
+- `boundary-solve --show` can report a global load before a catalogued frame when it feeds a live
+  register or has call or pointer evidence leading into the load. Treat each hint as a replay target.
 - When a procedure passes its own entry address as a lookup key, use the function symbol directly.
   Check the callee's argument type and the address loaded at the relocation, then link from the verified
   entry. This removes a fake external data symbol from the source and linker inputs.
 - If retail reads a field before saving the object pointer to a global and then calls with that field,
   capture the field in a local before the global assignment. Check the actual argument order and the
   assembler's expansion of any indexed global load feeding the same call.
+- When boot code performs volatile I/O writes and then reads an offset header, model the header access
+  with its evidenced width and order. Try advancing the original address variable by that offset before
+  passing it to the decoder to preserve the address's live range through call setup.
 - For a shifted overlay, use the image mapping and reviewed catalogue to establish linked call targets.
   Add those linked aliases to the symbol inputs and replay the same C. Keep calls outside that image
   pending until their target overlay has independent evidence.
