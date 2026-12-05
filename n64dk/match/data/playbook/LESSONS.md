@@ -56,6 +56,9 @@
   the consumer's inferred address feed back into the donor's proof.
   For automated source-link audits, read `SourceLinkError.binding_issues`. It retains every
   relocation offset and the section base even when the human-readable error abbreviates the list.
+- A catalogue address may describe a different entry than the same number in linked memory.
+  For an interior or boundary disassembly, use `disasm --linked` with the named project image.
+  Where overlays share a VRAM range, verify the call site's active bank and the target entry there.
 - For an uninitialized buffer passed to an SDK routine, trace the whole call including its
   delay slot. When the call resolves to a matched SDK routine, use its declared argument types
   and the actual size or count to establish the referenced storage. A call to

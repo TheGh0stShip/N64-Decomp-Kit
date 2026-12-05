@@ -107,6 +107,29 @@ class ImagesTest(unittest.TestCase):
                                        "--vram", "0x80000300"]), 0)
         self.assertIn("ambiguous", buf.getvalue())
 
+    def test_disasm_linked_uses_physical_bank_and_accepts_interior_ranges(self):
+        from n64dk import cli
+
+        bank_a = bytearray(0x400)
+        bank_a[0x208:0x20C] = bytes.fromhex("03e00008")
+        (self.root / "ova.bin").write_bytes(bank_a)
+        bank_b = bytearray(0x400)
+        bank_b[0x208:0x20C] = bytes.fromhex("2402002a")
+        (self.root / "ovb.bin").write_bytes(bank_b)
+        cmd = ["disasm", str(self.root / "ova.bin"), "80000208", "8",
+               "--project", str(self.root), "--image-name", "a", "--linked"]
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(cli.main(cmd), 0)
+        self.assertIn("80000208 03E00008", output.getvalue())
+        cmd[1] = str(self.root / "ovb.bin")
+        with contextlib.redirect_stderr(io.StringIO()) as error:
+            self.assertEqual(cli.main(cmd), 2)
+        self.assertIn("logical image ovA uses", error.getvalue())
+        cmd[1:4] = [str(self.root / "ova.bin"), "8000027C", "8"]
+        with contextlib.redirect_stderr(io.StringIO()) as error:
+            self.assertEqual(cli.main(cmd), 2)
+        self.assertIn("outside logical image", error.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
