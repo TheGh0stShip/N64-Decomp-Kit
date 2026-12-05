@@ -13,6 +13,9 @@
 - If a table field's linked symbol names the field in the first record, try indexing that byte symbol
   by the record stride. Keeping a computed record pointer can make GCC share the load and store address,
   whereas separate indexed expressions can reproduce the historical assembler's address expansion.
+- When the retail branch computes a subobject address in its delay slot, try reading the branch's flag
+  into a local before computing the address. This preserves the dependency between the flag load and
+  the branch and can reproduce the original lifetime of the subobject pointer in ordinary C.
 - Display-list code matches when written with the SDK's `Gfx` type and macros as the SDK expands them, one
   block-scoped command pointer per command.
 - Before typing a global, check its type in the project's matched sources (`neighbours`): an `lh` of an s32
