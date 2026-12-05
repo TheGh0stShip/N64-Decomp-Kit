@@ -65,6 +65,20 @@ class CustomPipelineTest(unittest.TestCase):
         self.assertEqual(obj.read_bytes().decode(), f"-O2 -DNAME=a b -I{include.resolve()}|int x;POST")
         self.assertEqual(sorted(p.name for p in self.project.iterdir()), ["n64dk.toml"])    # nothing leaked
 
+    def test_separate_preprocessor_receives_unit_include_options(self):
+        work = Path(_scratch())
+        source = work / "unit.c"
+        source.write_text("int x;")
+        include = work / "path with spaces"
+        recipe = cp.Recipe("split", [
+            f"{sys.executable} {self.tool} {{source}} {{workdir}}/cpp.out {{includes}}",
+            f"{sys.executable} {self.tool} {{workdir}}/cpp.out {{object}} {{flags}}",
+        ])
+        flags = ["-O2", "-D", "VALUE=7", "-I", "relative", "-isystem/system", "-UOLD"]
+        obj = cp.build(recipe, source, flags, [include], work, self.project)
+        self.assertEqual(obj.read_text(),
+                         f"-O2|-D VALUE=7 -I relative -isystem/system -UOLD -I{include.resolve()}|int x;")
+
     def test_temporaries_go_to_the_private_directory(self):
         project = project_with(
             '[pipelines.tmp]\nfamily = "ido"\ntimeout = 5\nenv = { TMPDIR = "/tmp" }\nsteps = [\n'

@@ -167,6 +167,24 @@ def split_flags(flags: list[str], pipeline: str) -> BuildSpec:
     return spec
 
 
+def split_preprocessor_flags(flags: list[str]) -> tuple[list[str], list[str]]:
+    """Separate preprocessing options for lanes that run the compiler proper directly."""
+    cpp, compiler = [], []
+    options = ("-D", "-U", *_PATH_OPTIONS)
+    index = 0
+    while index < len(flags):
+        flag = flags[index]
+        if flag.startswith(options):
+            cpp.append(flag)
+            if flag in options and index + 1 < len(flags):
+                index += 1
+                cpp.append(flags[index])
+        else:
+            compiler.append(flag)
+        index += 1
+    return cpp, compiler
+
+
 def _diagnostic(text: str, head: int = 600, tail: int = 400) -> str:
     """A compiler's diagnostics, bounded: the first errors (the cause; what follows is often
     consequence) and the last ones."""

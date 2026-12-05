@@ -25,6 +25,9 @@ and uses it as pipeline ``custom:egcs`` everywhere a pipeline name is accepted. 
 ``{toolchain}`` (the toolchain root of the build, also usable inside ``vars``: a lane then names no machine
 path), plus every key of ``vars``.  Every step runs with the private build directory as its working
 directory, under a timeout, with its output captured; nothing is written to the project.
+
+A dedicated preprocessing step using ``{includes}`` alone receives the unit's preprocessor options
+through that placeholder. The subsequent compiler receives only the remaining options.
 """
 from __future__ import annotations
 
@@ -61,10 +64,16 @@ class Recipe:
     env: dict[str, str] = field(default_factory=dict)
     flag_sets: list[list[str]] = field(default_factory=list)    # further usual settings, tried after the default
 
+    @property
+    def separate_preprocessor(self) -> bool:
+        return any("{includes}" in step and "{flags}" not in step for step in self.steps)
+
     def digest_material(self) -> str:
         """Everything that identifies this recipe for an object-cache key (tool files included)."""
         parts = [self.name, self.family, *self.steps, *(f"{k}={v}" for k, v in sorted(self.variables.items())),
                  *(f"{k}={v}" for k, v in sorted(self.env.items()))]
+        if self.separate_preprocessor:
+            parts.append("separate-preprocessor-options-v1")
         for value in self.variables.values():
             path = Path(value)
             if path.is_file():
@@ -134,10 +143,15 @@ def build(recipe: Recipe, source: Path, flags: list[str], include_dirs: list[Pat
     workdir.mkdir(parents=True, exist_ok=True)
     stem = source.stem if source.suffix else source.name
     obj = workdir / f"{stem}.o"
+    includes = ["-I" + str(Path(path).resolve()) for path in include_dirs]
+    if recipe.separate_preprocessor:
+        from .pipeline import split_preprocessor_flags
+        cpp_flags, flags = split_preprocessor_flags(flags)
+        includes = [*cpp_flags, *includes]
     values = {"source": str(source), "source_name": source.name, "stem": stem, "object": str(obj),
               "workdir": str(workdir), "project": str(Path(project).resolve()),
               "flags": " ".join(shlex.quote(f) for f in flags),
-              "includes": " ".join("-I" + shlex.quote(str(Path(p).resolve())) for p in include_dirs)}
+              "includes": " ".join(shlex.quote(flag) for flag in includes)}
     # {toolchain}: the toolchain root this build uses (--toolchain-dir, [toolchains] root, N64DK_TOOLCHAIN), so a
     # project's lanes name no machine path ("{toolchain}/ido5.2"); usable in vars too
     toolchain = str(Path(toolchain_root).resolve()) if toolchain_root else os.environ.get("N64DK_TOOLCHAIN", "")
