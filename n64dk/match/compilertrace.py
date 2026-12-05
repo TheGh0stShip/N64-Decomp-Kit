@@ -128,6 +128,35 @@ _LINE_NOTE = re.compile(r'^\(note(?:/\w+)*\s+\d+\s+\d+\s+\d+\s+\(?"([^"]+)"\)?\s
 _NOTE_KIND = re.compile(r"(NOTE_INSN_\w+)")
 _REG = re.compile(r"\(reg(?:/[a-z]+)*:([A-Z][A-Z0-9]*)\s+(\d+)")
 _CODE = re.compile(r"\)\s+(-?\d+)\s+\{?")
+_MEM = re.compile(r"\(mem(?:/\w+)*:(\w+)\s+")
+_MEM_REG = r"\(reg(?:/\w+)*:\w+\s+(\d+)(?:\s+[^()]*)?\)"
+_MEM_SYM = r'\(symbol_ref:\w+\s+\("([^"]+)"\)\)'
+_MEM_DISPLACEMENT = r"\s+\(const_int\s+(-?\d+)(?:\s+[^()]*)?\)"
+_MEM_FORMS = (
+    ("register", re.compile(_MEM_REG)),
+    ("register", re.compile(r"\(plus:\w+\s+" + _MEM_REG + _MEM_DISPLACEMENT + r"\)")),
+    ("symbol", re.compile(_MEM_SYM)),
+    ("symbol", re.compile(r"\(const:\w+\s+\(plus:\w+\s+" + _MEM_SYM + _MEM_DISPLACEMENT + r"\)\)")),
+)
+
+
+def _memory_address(dataflow: str) -> dict | None:
+    """Classify a single load or store address, excluding notes and multi-memory operations."""
+    first = next(_forms(dataflow), None)
+    if not first or not first[1].startswith("(set "):
+        return None
+    operation = first[1]
+    refs = list(_MEM.finditer(operation))
+    if len(refs) != 1:
+        return None
+    ref = refs[0]
+    for kind, pattern in _MEM_FORMS:
+        match = pattern.match(operation, ref.end())
+        if match:
+            base = int(match[1]) if kind == "register" else match[1]
+            offset = int(match[2]) if match.lastindex == 2 else 0
+            return {"mode": ref[1], "kind": kind, "base": base, "offset": offset}
+    return None
 
 
 def parse_rtl(text: str) -> dict[str, list[dict]]:
@@ -167,6 +196,10 @@ def parse_rtl(text: str) -> dict[str, list[dict]]:
                 row = {"uid": int(item_head.group(2)), "kind": kind, "file": source, "line": line,
                        "regs": regs, "code": int(tail[-1]) if tail else None,
                        "text": " ".join(item.split())[:TEXT]}
+                if kind == "insn":
+                    address = _memory_address(item[item_head.end():-1])
+                    if address is not None:
+                        row["memory_address"] = address
                 if sequence_uid is not None:
                     row["sequence_uid"] = sequence_uid
                 insns.append(row)
@@ -385,6 +418,23 @@ def _first_pseudo(allocation: dict) -> int:
     return min(pseudos) if pseudos else 64
 
 
+def memory_base_folds(before: list[dict], after: list[dict]) -> list[dict]:
+    """Find same-UID accesses whose register base became a symbol in the next observed pass."""
+    before_counts = Counter(row["uid"] for row in before)
+    after_counts = Counter(row["uid"] for row in after)
+    later = {row["uid"]: row["memory_address"] for row in after if "memory_address" in row}
+    result = []
+    for row in before:
+        uid = row["uid"]
+        source = row.get("memory_address")
+        target = later.get(uid)
+        if (before_counts[uid] == after_counts[uid] == 1 and source and target
+                and source["kind"] == "register" and target["kind"] == "symbol"
+                and source["mode"] == target["mode"]):
+            result.append({"uid": uid, "before": source, "after": target})
+    return result
+
+
 def causal_links(trace: dict) -> dict:
     """Per function: ``[{line, uid, pseudos, hard, asm, offsets}]`` linking source lines to RTL
     insns, the pseudos they used before allocation, the hard registers after it, the assembly
@@ -407,8 +457,16 @@ def causal_links(trace: dict) -> dict:
         pseudos: dict[int, set] = {}
         hard: dict[int, list] = {}
         final = None
+        previous = None
+        folds = []
         for item in passes:
             insns = item["functions"].get(name) or []
+            if previous and insns:
+                before_name, before_insns = previous
+                folds.extend({"from_pass": before_name, "to_pass": item["name"], **fold}
+                             for fold in memory_base_folds(before_insns, insns))
+            if insns:
+                previous = item["name"], insns
             for insn in insns:
                 if insn["uid"] not in lines and insn["line"] is not None:
                     lines[insn["uid"]] = (insn["file"], insn["line"])
@@ -442,7 +500,7 @@ def causal_links(trace: dict) -> dict:
                           "fills change the count, so no byte offsets are claimed")
         if final is None:
             limits.append("no post-allocation dump: hard registers unknown")
-        out["functions"][name] = {"links": links, "limits": limits}
+        out["functions"][name] = {"links": links, "limits": limits, "memory_base_folds": folds}
     return out
 
 

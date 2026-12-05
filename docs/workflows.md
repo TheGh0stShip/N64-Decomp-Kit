@@ -85,6 +85,18 @@ and conversion made that control eight bytes longer. Compare the complete reloca
 before giving source credit. To test whether a changed search still selects the same values,
 run its actual lookup routine and tables where available and compare call arguments and results.
 
+When an emitted memory instruction uses a symbol address where retail uses a base
+register, request both the initial RTL and first common-subexpression elimination dumps.
+The report identifies matching instruction UIDs whose addresses changed from a register
+to a symbol. A displaced symbol access can add an address materialization and change the
+scheduler's ability to fill a branch delay slot.
+
+<!-- example: fixture=project requires=project,compiler id=kmc-address-fold -->
+```sh
+n64dk --format json agent-tools regdump "$CANDIDATE" rs --project "$PROJECT" \
+    --image "$IMAGE" --function "$FUNCTION" --pipe kmc+asn64
+```
+
 For a register-only residual, test local reuse and integer assignments independently. Madden's
 resident resource stream decoder matched when its fill and glyph loops reused one signed
 halfword column counter. Giving the fill loop a separate signed halfword changed six register

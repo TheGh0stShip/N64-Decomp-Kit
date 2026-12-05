@@ -116,6 +116,31 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(insns[2]["kind"], "jump_insn")
         self.assertEqual(ct.parse_rtl(GREG)["pp_add"][0]["code"], 33)
 
+    def test_memory_base_fold_ignores_instruction_notes_and_duplicate_uids(self):
+        before = """;; Function f
+(insn 78 75 81 (set (mem/s:HI (plus:SI (reg/v:SI 83) (const_int 20)))
+                 (reg/v:HI 78)) -1 (nil) (nil))
+(insn 81 78 84 (set (reg:HI 84) (mem:HI (reg:SI 83)))
+                 -1 (nil) (expr_list:REG_EQUAL (mem:HI (symbol_ref:SI ("object"))) (nil)))
+"""
+        after = """;; Function f
+(insn 78 75 81 (set (mem/s:HI (const:SI (plus:SI (symbol_ref:SI ("object")) (const_int 20))))
+                 (reg/v:HI 78)) -1 (nil) (nil))
+(insn 81 78 84 (set (reg:HI 84) (mem:HI (reg:SI 83))) -1 (nil) (nil))
+"""
+        early, late = ct.parse_rtl(before)["f"], ct.parse_rtl(after)["f"]
+        fold = {
+            "uid": 78,
+            "before": {"mode": "HI", "kind": "register", "base": 83, "offset": 20},
+            "after": {"mode": "HI", "kind": "symbol", "base": "object", "offset": 20},
+        }
+        self.assertEqual(ct.memory_base_folds(early, late), [fold])
+        self.assertEqual(ct.memory_base_folds(early, late + late), [])
+        passes = [{"name": name, "order": i, "functions": {"f": rows}}
+                  for i, (name, rows) in enumerate((("rtl", early), ("cse", late)))]
+        self.assertEqual(ct.causal_links({"passes": passes})["functions"]["f"]["memory_base_folds"],
+                         [{"from_pass": "rtl", "to_pass": "cse", **fold}])
+
     def test_rtl_keeps_copies_nested_in_delayed_branch_sequences(self):
         text = """
 ;; Function f

@@ -820,6 +820,22 @@ def tool_regdump(ws, fn, files, opts) -> dict:
             return dict(lines=lines, dumps={})
         dumps = {p.name: p.read_text(errors="replace") for p in sorted(Path(tmp).glob(unit.name + ".*"))}
     delay_slots = {}
+    memory_base_folds = {}
+    rtl = next((text for name, text in dumps.items() if name.endswith(".rtl")), None)
+    cse = next((text for name, text in dumps.items() if name.endswith(".cse")), None)
+    if rtl and cse:
+        from .compilertrace import memory_base_folds as find_folds, parse_rtl
+
+        earlier, later = parse_rtl(rtl), parse_rtl(cse)
+        for name, insns in earlier.items():
+            folds = find_folds(insns, later.get(name, []))
+            if folds:
+                memory_base_folds[name] = folds
+                lines.append(f"==== memory addresses folded to symbols by first CSE for {name}")
+                for fold in folds:
+                    before, after = fold["before"], fold["after"]
+                    lines.append(f"  UID {fold['uid']}: register {before['base']} {before['offset']:+} "
+                                 f"-> {after['base']} {after['offset']:+}")
     delayed = next((text for name, text in dumps.items() if name.endswith(".dbr")), None)
     if delayed:
         from .compilertrace import delay_slot_sequences, parse_rtl
@@ -854,7 +870,8 @@ def tool_regdump(ws, fn, files, opts) -> dict:
     for name, text in dumps.items():
         lines.append(f"==== {name}")
         lines += text.splitlines()
-    return dict(lines=lines, dumps=list(dumps), delay_slots=delay_slots, register_allocation=register_allocation)
+    return dict(lines=lines, dumps=list(dumps), delay_slots=delay_slots, register_allocation=register_allocation,
+                memory_base_folds=memory_base_folds)
 
 
 TYPEDEF = re.compile(r"typedef\s+(?:struct|union)\s*\w*\s*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}\s*(\w+)\s*;", re.S)
