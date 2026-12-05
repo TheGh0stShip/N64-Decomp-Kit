@@ -7,7 +7,8 @@ write back as instructions and proves that the written text assembles to the sam
 Text format (the assembler accepts exactly what the disassembler writes)
 -------------------------------------------------------------------------
 * One statement per line; ``#`` starts a comment.  ``.org N`` sets the IMEM/DMEM address of the next
-  byte (no fill); ``.word W[, W...]`` and ``.byte B[, B...]`` emit raw big-endian data.
+  byte (no fill). ``.balign N`` emits zeros up to the next N-byte address for a power of two
+  through 4096. ``.word W[, W...]`` and ``.byte B[, B...]`` emit raw big-endian data.
 * Scalar registers are ``$0``..``$31``; COP0 registers ``$c0``..``$c15``; COP2 control registers
   ``$vco``, ``$vcc``, ``$vce``; vector registers ``$v0``..``$v31``.
 * Vector compute ops: ``vmulf $vd, $vs, $vt[e]``.  The element is the hardware's 4-bit field in its
@@ -427,6 +428,13 @@ def assemble(text: str) -> bytes:
                 args = [a.strip() for a in rest.split(",")] if rest.strip() else []
                 if directive == ".org" and len(args) == 1:
                     pc = _num(args[0], 0, MASK, ".org")
+                elif directive == ".balign" and len(args) == 1:
+                    alignment = _num(args[0], 1, 0x1000, ".balign")
+                    if alignment & (alignment - 1):
+                        raise AsmError(".balign requires a power of two")
+                    padding = -pc % alignment
+                    out.extend(bytes(padding))
+                    pc += padding
                 elif directive == ".word" and args:
                     for a in args:
                         out += struct.pack(">I", _num(a, 0, MASK, ".word"))

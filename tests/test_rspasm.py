@@ -270,6 +270,14 @@ class AssemblerTest(unittest.TestCase):
         out = rspasm.assemble(".org 0x080\n  beq $0, $0, 0x080  # loop\n  .word 0x1, 0xFFFFFFFF\n  .byte 0x7F\n")
         self.assertEqual(out, bytes.fromhex("1000FFFF00000001FFFFFFFF7F"))
 
+    def test_balign_uses_imem_address(self):
+        out = rspasm.assemble(".org 0x0400100C\n  .balign 16\n  beq $0, $0, 0x04001010\n")
+        self.assertEqual(out, bytes.fromhex("000000001000FFFF"))
+        self.assertEqual(rspasm.assemble(".org 0x04001000\n.balign 16\n"), b"")
+        for value in (0, 3, 8192):
+            with self.assertRaises(rspasm.AsmError, msg=value):
+                rspasm.assemble(f".balign {value}")
+
     def test_origin_guess(self):
         def block(targets):
             words = [0x02 << 26 | t >> 2 for t in targets] + [0] * (16 - len(targets))
