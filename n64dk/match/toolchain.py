@@ -76,6 +76,7 @@ class Config:
     normalizer: str | None = None
     vram_delta: int | None = None
     rom: Path | None = None
+    config_path: Path | None = None
 
     def find_rom(self) -> Path | None:
         """Configured ROM, else a conventional ``baserom*.z64`` inside the project."""
@@ -151,7 +152,7 @@ def load_config(project: str | Path | None = None, config: str | Path | None = N
     the current directory), the ``N64DK_TOOLCHAIN`` environment variable and the
     ``<project>/.toolchain`` convention, in that order of precedence after explicit flags."""
     project_dir = Path(project).resolve() if project else Path.cwd()
-    cfg = Config(project=project_dir)
+    cfg = Config(project=project_dir, config_path=Path(config).resolve() if config else None)
     candidates = [Path(config)] if config else [project_dir / "n64dk.toml", Path.cwd() / "n64dk.toml"]
     for path in candidates:
         if path.is_file():

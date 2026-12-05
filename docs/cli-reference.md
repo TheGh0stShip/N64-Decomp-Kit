@@ -2340,18 +2340,20 @@ n64dk release-info
 Link every image of a generated project into a whole cartridge and compare it with the ROM; bytes kept apart by provenance (linked, repacked, preserved). Grants no credit
 
 ```text
-n64dk relink-cartridge source --project PROJECT --build BUILD [--assumed {raw,link}] [--linker {gnu-ld,kit}] [--toolchain-dir TOOLCHAIN_DIR] [--any-rom] [--keep-rom]
+n64dk relink-cartridge source --project PROJECT [--rom ROM] --build BUILD [--assumed {raw,link}] [--linker {gnu-ld,kit}] [--toolchain-dir TOOLCHAIN_DIR] [--any-rom] [--require-program-rebuild] [--keep-rom]
 ```
 
 | argument | value | required | default | description |
 |---|---|---|---|---|
 | `source` (positional) | `source` | yes |  | a decompile-project tree (read only) |
-| `--project` | `PROJECT` | yes |  | the init project (its image registry and survey layout) |
+| `--project` | `PROJECT` | yes |  | the init project directory or its image registry TOML |
+| `--rom` | `ROM` |  |  | read this cartridge in place of the registry's cartridge path and rebuild in z64 order |
 | `--build` | `BUILD` | yes |  | a fresh directory outside the project for objects and reports |
 | `--assumed` | `{raw,link}` |  | `'raw'` |  |
 | `--linker` | `{gnu-ld,kit}` |  | `'gnu-ld'` |  |
 | `--toolchain-dir` | `TOOLCHAIN_DIR` |  |  |  |
 | `--any-rom` |  |  |  |  |
+| `--require-program-rebuild` |  |  |  | fail unless the cartridge matches and its declared program images link and repack without preserved program bytes |
 | `--keep-rom` |  |  |  | write the assembled cartridge (it holds ROM bytes: never package it) |
 
 ## relink-image

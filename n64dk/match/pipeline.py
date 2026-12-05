@@ -452,7 +452,7 @@ def _compiler_digest(cfg: Config, pipeline: str) -> str:
     if custom_pipeline.is_custom(pipeline):
         # a configured lane is identified by its recipe text and the tools it names
         try:
-            material = custom_pipeline.recipe_for(pipeline, cfg.project).digest_material()
+            material = custom_pipeline.recipe_for(pipeline, cfg.project, cfg.config_path).digest_material()
         except custom_pipeline.CustomPipelineError:
             return "custom-pipeline-undefined"
         return hashlib.sha256(material.encode()).hexdigest()
@@ -808,7 +808,7 @@ def build(source: Path, spec: BuildSpec, cfg: Config, workdir: Path,
         if local.resolve() != source:
             shutil.copyfile(source, local)
         try:
-            recipe = custom_pipeline.recipe_for(pipe, cfg.project)
+            recipe = custom_pipeline.recipe_for(pipe, cfg.project, cfg.config_path)
             built = custom_pipeline.build(recipe, local, [*private_flags, *inc], [], unit_dir, cfg.project,
                                           cfg.toolchain_root)
         except custom_pipeline.CustomPipelineError as error:

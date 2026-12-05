@@ -80,10 +80,24 @@ def relink_cartridge(project_tree, init_project, build, *, rom: bytes, images: d
         linked = image_bin.read_bytes() if image_bin.is_file() else None
         row = {"outcome": report.get("outcome"), "differing_bytes": report.get("differing_bytes"),
                "coverage": report.get("coverage"), "source_text_bytes": report.get("source_text_bytes", 0),
-               "source_data_bytes": report.get("source_data_bytes", 0)}
+               "source_data_bytes": report.get("source_data_bytes", 0), "units": report.get("units"),
+               "data_sources": report.get("data_sources")}
+        blockers = list(report.get("level_blockers", ["missing link diagnostics"]))
+        if report.get("outcome") != "identical" or report.get("differing_bytes") != 0:
+            blockers.append("image differs from the reference")
+        if report.get("raw_bytes") != 0:
+            blockers.append("program bytes were preserved from extraction or have no ownership report")
+        units = row["units"] or {}
+        if not units.get("in_image") or units.get("linked") != units["in_image"]:
+            blockers.append("not all declared function units were linked")
+        data_sources = row["data_sources"] or {}
+        if "configured" not in data_sources or data_sources.get("linked") != data_sources["configured"]:
+            blockers.append("not all declared data sources were linked")
+        row["program_rebuild_blockers"] = blockers
         per_image[name] = row
         if linked is None:
             row["placed"] = "not placed: the relink kept no image"
+            blockers.append(row["placed"])
             continue
         if is_rom:
             start = _hex(report["extent"]["rom_offset"])
@@ -95,6 +109,7 @@ def relink_cartridge(project_tree, init_project, build, *, rom: bytes, images: d
         segment = segments.get(name)
         if segment is None:
             row["placed"] = "not placed: the survey records no ROM range for this image"
+            blockers.append(row["placed"])
             continue
         stored = rom[segment["rom"]:segment["rom_end"]]
         if not segment.get("codec"):
@@ -102,7 +117,10 @@ def relink_cartridge(project_tree, init_project, build, *, rom: bytes, images: d
             # relinked bytes go back at the segment's ROM offset (checked: the image is that slice)
             if len(data) > len(stored) or stored[:len(data)] != data or len(linked) != len(data):
                 row["placed"] = "not placed: the image is not the ROM slice the survey records"
+                blockers.append(row["placed"])
                 continue
+            if len(linked) != len(stored):
+                blockers.append("the declared program segment extends past the relinked image")
             parts.append({"rom": segment["rom"], "data": linked, "cls": "linked", "owner": f"linked:{name}"})
             row["placed"] = f"ROM 0x{segment['rom']:X} (copied, uncompressed)"
             linked_source["text"] += row["source_text_bytes"]
@@ -131,12 +149,18 @@ def relink_cartridge(project_tree, init_project, build, *, rom: bytes, images: d
                           "owner": f"preserved-compressed:{name}"})
             row["placed"] = ("preserved: " + ("the relinked payload differs from the decoded segment"
                                               if not payload_identical else f"no exact repack ({found.reason})"))
+            blockers.append(row["placed"])
     cartridge, owner = assemble(rom, parts)
     by_class = {cls: 0 for cls in CLASSES}
     for item in owner:
         by_class[item.split(":")[0]] += 1
     first = next((i for i in range(len(rom)) if cartridge[i] != rom[i]), None)
     differing = sum(1 for a, b in zip(cartridge, rom) if a != b)
+    missing_segments = sorted(segments.keys() - per_image.keys())
+    program_rebuilt = (
+        differing == 0 and linked_source["text"] > 0 and not missing_segments
+        and all(not row["program_rebuild_blockers"] for row in per_image.values())
+    )
     report = {
         "schema": "n64dk-cartridge-relink/1",
         "credit": "a measurement: grants no credit and changes no run, receipt or evidence store",
@@ -150,6 +174,8 @@ def relink_cartridge(project_tree, init_project, build, *, rom: bytes, images: d
         "compressed_payload_reconstructed": sum((row.get("codec") or {}).get("payload_reconstructed", 0)
                                                 for row in per_image.values()),
         "compressed_exactly_repacked_bytes": by_class["repacked"],
+        "declared_program_rebuilt": program_rebuilt,
+        "missing_program_segments": missing_segments,
         "translation_units_reconstructed": "not measured (original unit boundaries are not part of this check)",
         "images": per_image,
     }

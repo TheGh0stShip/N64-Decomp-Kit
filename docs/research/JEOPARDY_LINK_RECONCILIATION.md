@@ -5,6 +5,30 @@ Date: 2026-11-21
 This record documents a fixed-address project replay used to validate general N64 Decomp Kit
 linking and ownership behavior. It is not a claim that Jeopardy! is completely decompiled.
 
+## December 5 source replay
+
+A clean build of Jeopardy! revision `5f987c5` passed the code, main image and whole-cartridge
+comparisons below. The current receipt records 805 source-linked function units and 179 linked
+data sources. All 599,560 main-image bytes were rebuilt. The inventory pass needed zero generated
+data bytes. The separate Kit run with `relink-cartridge --require-program-rebuild` linked the same
+main image and reproduced all 4,194,304 cartridge bytes. The cartridge used 3,594,744 bytes of
+preserved inputs outside the declared main image.
+
+The current function records include 760 exact C or donor-C entries and 45 entries classified as
+original assembly. The title's provenance records distinguish two cases of assembly-assisted C
+from ordinary C. The tables below record the November 21 replay, when the program still had
+hundreds of generated assembly fallbacks and one raw function.
+
+The same build can replay directly from the source checkout and a private ROM with one Kit
+invocation. The project registry supplies the title's compiler recipes and the expected ROM hash.
+
+```bash
+n64dk relink-cartridge /path/to/Jeopardy-N64 \
+  --project /path/to/Jeopardy-N64/config/project.toml \
+  --rom '/path/to/Jeopardy! (USA).z64' --build /tmp/jeopardy-verified \
+  --toolchain-dir /path/to/toolchains --linker kit --require-program-rebuild --keep-rom
+```
+
 ## Measured result
 
 The generated project passed all three byte-identity gates:

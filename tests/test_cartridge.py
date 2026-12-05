@@ -24,8 +24,9 @@ def rom_with(stream: bytes = STREAM) -> bytes:
 class Relinks:
     """Stands in for relink.relink: writes relinked.bin (possibly altered) and a minimal report."""
 
-    def __init__(self, altered: dict | None = None):
+    def __init__(self, altered: dict | None = None, raw_bytes: int = 0):
         self.altered = altered or {}
+        self.raw_bytes = raw_bytes
 
     def __call__(self, tree, image, build, *, data, delta, is_rom, keep_image, **_options):
         linked = self.altered.get(image, data if not is_rom else MAIN)
@@ -34,6 +35,8 @@ class Relinks:
         expected = MAIN if is_rom else data
         return {"outcome": "identical" if linked == expected else "different", "differing_bytes": 0,
                 "coverage": {}, "source_text_bytes": len(linked), "source_data_bytes": 0,
+                "raw_bytes": self.raw_bytes, "level_blockers": [],
+                "units": {"in_image": 1, "linked": 1}, "data_sources": {"configured": 0, "linked": 0},
                 "extent": {"rom_offset": "0x1000"}}
 
 
@@ -58,6 +61,7 @@ class CartridgeTest(unittest.TestCase):
     def test_identical_cartridge_with_an_exact_repack(self):
         report = self.run_with(rom_with(), Relinks(), len(STREAM))
         self.assertTrue(report["rom_sha1_match"])
+        self.assertTrue(report["declared_program_rebuilt"])
         self.assertEqual(report["bytes_by_provenance"]["linked"], len(MAIN))
         self.assertEqual(report["bytes_by_provenance"]["repacked"], len(STREAM))
         self.assertEqual(report["bytes_by_provenance"]["preserved-compressed"], 0)
@@ -68,6 +72,7 @@ class CartridgeTest(unittest.TestCase):
         stream = zlib.compress(SEGMENT, 1) + b"\0"                                  # trailing byte in the slice
         report = self.run_with(rom_with(stream), Relinks(), len(stream))
         self.assertTrue(report["rom_sha1_match"])                                 # only thanks to the preserved input
+        self.assertFalse(report["declared_program_rebuilt"])
         self.assertEqual(report["bytes_by_provenance"]["repacked"], 0)
         self.assertEqual(report["bytes_by_provenance"]["preserved-compressed"], len(stream))
         self.assertGreater(report["preserved_inputs_needed"], 0)
@@ -83,6 +88,39 @@ class CartridgeTest(unittest.TestCase):
         report = self.run_with(rom_with(), Relinks({"seg": SEGMENT[:-1] + b"!"}), len(STREAM))
         self.assertEqual(report["bytes_by_provenance"]["repacked"], 0)
         self.assertIn("differs", report["images"]["seg"]["placed"])
+
+    def test_an_identical_image_with_preserved_program_bytes_fails_program_rebuild(self):
+        report = self.run_with(rom_with(), Relinks(raw_bytes=4), len(STREAM))
+        self.assertTrue(report["rom_sha1_match"])
+        self.assertFalse(report["declared_program_rebuilt"])
+        self.assertIn("preserved", report["images"]["main"]["program_rebuild_blockers"][0])
+
+    def test_missing_program_segment_is_reported_even_when_the_rom_matches(self):
+        self.run_with(rom_with(), Relinks(), len(STREAM))
+        report = cart.relink_cartridge(self.root / "tree", self.init, self.root / "build-missing",
+                                       rom=rom_with(), images={"main": (rom_with(), 0x80000400 - 0x1000, True)},
+                                       relink_fn=Relinks())
+        self.assertTrue(report["rom_sha1_match"])
+        self.assertFalse(report["declared_program_rebuilt"])
+        self.assertEqual(report["missing_program_segments"], ["seg"])
+
+    def test_rom_override_checks_the_hash_from_the_selected_registry(self):
+        import contextlib
+        import io
+        from n64dk.cli import main
+
+        config = self.init / "portable.toml"
+        config.write_text('[images.main]\npath = "unavailable.z64"\n')
+        (self.init / "blind.json").write_text(json.dumps({"sha1": "0" * 40}))
+        supplied = self.root / "reference.z64"
+        supplied.write_bytes(rom_with().ljust(0x101000, b"\0"))
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            status = main(["relink-cartridge", str(self.root / "tree"), "--project", str(config),
+                           "--rom", str(supplied), "--build", str(self.root / "build")])
+        self.assertEqual(status, 2)
+        self.assertIn("SHA-1 is not the one the project describes", stderr.getvalue())
+        self.assertFalse((self.root / "build").exists())
 
 
     def test_an_uncompressed_copied_segment_is_linked_at_its_rom_offset(self):

@@ -155,9 +155,14 @@ ROM_SUFFIXES = (".z64", ".n64", ".v64")
 
 
 def recorded_rom_sha1(project) -> str | None:
-    """The SHA-1 decompile-init recorded for the project's ROM (survey/blind.json), or None."""
+    """The ROM's surveyed SHA-1, including surveys stored beside the image registry."""
     import json
-    path = Path(project) / "survey" / "blind.json"
+    project = Path(project)
+    if project.is_file():
+        project = project.parent
+    path = project / "survey" / "blind.json"
+    if not path.is_file():
+        path = project / "blind.json"
     try:
         return json.loads(path.read_text()).get("sha1") if path.is_file() else None
     except (ValueError, OSError):

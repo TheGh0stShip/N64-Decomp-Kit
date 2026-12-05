@@ -104,17 +104,42 @@ def relink_cartridge(args):
     from ..match import projectgen as pg
     from ..match import relink as rl
     from ..match.toolchain import load_config
+    from ..rom import Rom
+    project_path = Path(args.project)
+    config = project_path if project_path.is_file() else None
+    project_root = project_path.parent if config else project_path
     try:
-        registry = imagemod.load_registry(args.project)
+        registry = imagemod.load_registry(project_path)
     except (OSError, ValueError, LookupError) as error:
         return _refuse(f"{args.project}: {error}")
+    rom_override = getattr(args, "rom", None)
+    reference = None
+    if rom_override:
+        cartridge_paths = {Path(spec.path).resolve() for spec in registry.values()
+                           if Path(spec.path).suffix.lower() in pg.ROM_SUFFIXES}
+        if len(cartridge_paths) != 1:
+            return _refuse("--rom requires the registry to name one cartridge path")
+        try:
+            reference = Rom.load(rom_override)
+        except (OSError, ValueError) as error:
+            return _refuse(error)
+        expected = imagemod.recorded_rom_sha1(project_root)
+        if expected and expected != reference.sha1 and not args.any_rom:
+            return _refuse(f"this ROM's SHA-1 is not the one the project describes ({expected}); --any-rom to try")
     images, rom_spec = {}, None
     for name, spec in sorted(registry.items()):
         if spec.catalogue_shift:
+            if getattr(args, "require_program_rebuild", False):
+                return _refuse(f"image {name} has a catalogue_shift and could not be linked")
             continue
         is_rom = Path(spec.path).suffix.lower() in pg.ROM_SUFFIXES
         try:
-            images[name] = (spec.load(), spec.delta, is_rom)
+            if is_rom and reference is not None:
+                from ..match.engine import Target
+                delta = spec.vram_delta if spec.vram_delta is not None else Target.from_rom(reference).delta
+                images[name] = (reference.data, delta, is_rom)
+            else:
+                images[name] = (spec.load(), spec.delta, is_rom)
         except (OSError, ValueError, LookupError) as error:
             return _refuse(error)
         if is_rom and rom_spec is None:
@@ -122,24 +147,31 @@ def relink_cartridge(args):
     if rom_spec is None:
         return _refuse("the project registers no ROM image")
     rom = images[rom_spec.name][0]
-    cfg = load_config(args.project, None, args.toolchain_dir)
+    cfg = load_config(project_root, config, args.toolchain_dir)
     try:
-        return cart.relink_cartridge(args.source, args.project, args.build, rom=rom, images=images, cfg=cfg,
-                                     linker=args.linker, assumed=args.assumed, any_rom=args.any_rom,
-                                     rom_sha1=hashlib.sha1(Path(rom_spec.path).read_bytes()).hexdigest(),
-                                     keep_rom=args.keep_rom)
+        digest = reference.sha1 if reference is not None else hashlib.sha1(Path(rom_spec.path).read_bytes()).hexdigest()
+        report = cart.relink_cartridge(args.source, project_root, args.build, rom=rom, images=images, cfg=cfg,
+                                       linker=args.linker, assumed=args.assumed, any_rom=args.any_rom,
+                                       rom_sha1=digest, keep_rom=args.keep_rom)
     except rl.RelinkError as error:
         return _refuse(error)
+    if getattr(args, "require_program_rebuild", False) and not report["declared_program_rebuilt"]:
+        return _refuse(f"the declared program was not completely rebuilt; see {Path(args.build) / 'CARTRIDGE.json'}")
+    return report
 
 
 def _cartridge_args(p):
     p.add_argument("source", help="a decompile-project tree (read only)")
-    p.add_argument("--project", required=True, help="the init project (its image registry and survey layout)")
+    p.add_argument("--project", required=True, help="the init project directory or its image registry TOML")
+    p.add_argument("--rom", help="read this cartridge in place of the registry's cartridge path and rebuild in z64 order")
     p.add_argument("--build", required=True, help="a fresh directory outside the project for objects and reports")
     p.add_argument("--assumed", choices=("raw", "link"), default="raw")
     p.add_argument("--linker", choices=("gnu-ld", "kit"), default="gnu-ld")
     p.add_argument("--toolchain-dir")
     p.add_argument("--any-rom", action="store_true")
+    p.add_argument("--require-program-rebuild", action="store_true",
+                   help="fail unless the cartridge matches and its declared program images link and repack "
+                        "without preserved program bytes")
     p.add_argument("--keep-rom", action="store_true",
                    help="write the assembled cartridge (it holds ROM bytes: never package it)")
 

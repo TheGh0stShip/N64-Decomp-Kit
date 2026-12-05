@@ -65,6 +65,19 @@ class CustomPipelineTest(unittest.TestCase):
         self.assertEqual(obj.read_bytes().decode(), f"-O2 -DNAME=a b -I{include.resolve()}|int x;POST")
         self.assertEqual(sorted(p.name for p in self.project.iterdir()), ["n64dk.toml"])    # nothing leaked
 
+    def test_build_uses_explicit_configuration_for_the_custom_recipe(self):
+        from n64dk.match.pipeline import build, split_flags
+        from n64dk.match.toolchain import load_config
+
+        original = self.project / "n64dk.toml"
+        registry = original.rename(self.project / "replay.toml")
+        original.write_text('[pipelines.fake]\nsteps = ["unused"]\n')
+        source = self.project / "unit.c"
+        source.write_text("int x;")
+        config = load_config(self.project, registry)
+        obj = build(source, split_flags(["-O2"], "custom:fake"), config, Path(_scratch()))
+        self.assertEqual(obj.read_text(), "-O2|int x;POST")
+
     def test_separate_preprocessor_receives_unit_include_options(self):
         work = Path(_scratch())
         source = work / "unit.c"

@@ -23,3 +23,10 @@ fail when an unexpected unit falls back to raw bytes. Publish raw/extracted rang
 never infer their provenance from a passing SHA gate. Generated disassembly is source-accounted
 assembly, not C, and an address-assumed unit remains outside strict linked credit until its receipt
 has independent symbol authority.
+
+Use `relink-cartridge --require-program-rebuild` to enforce exact relinking and placement of the
+declared program images. The gate requires an exact cartridge comparison, source-linked code,
+coverage of every declared program segment, zero preserved bytes inside the program images, and
+exact repacking of any compressed program segments. Inspect `CARTRIDGE.json` for individual image
+blockers. The gate covers the configured program inventory. Whole-title acceptance also requires
+an audited inventory, source provenance, and an explicit policy for header and asset inputs.
