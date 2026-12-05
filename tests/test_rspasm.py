@@ -14,6 +14,10 @@ import unittest
 from pathlib import Path
 
 from n64dk.analysis import rspasm, rspid
+from n64dk.elf import Elf
+from n64dk.match import manifest
+from n64dk.match.pipeline import BuildError, build
+from n64dk.match.toolchain import Config
 from n64dk.sdk import fingerprint
 
 
@@ -277,6 +281,24 @@ class AssemblerTest(unittest.TestCase):
         for value in (0, 3, 8192):
             with self.assertRaises(rspasm.AsmError, msg=value):
                 rspasm.assemble(f".balign {value}")
+
+    def test_source_manifest_builds_symbolic_text_without_raw_directives(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "image.s"
+            source.write_text(".org 0x080\n  beq $0, $0, done\nwait:\n  nop\ndone:\n  j wait\n  nop\n")
+            rows = root / "units.tsv"
+            rows.write_text("# rsp-as; test manifest\n0x1000\t0x10\timage.s\t\n")
+            [unit] = manifest.parse(rows, root, lambda offset: offset)
+            elf = Elf.load(build(unit.source, unit.spec, Config(root), root / "build"))
+            section = elf.section(".text")
+            self.assertEqual(section.data, bytes.fromhex("10000001000000000800002100000000"))
+            self.assertEqual(elf.relocations(section), [])
+            for body, message in ((".word 0", "unavailable"), (".byte 0", "unavailable"),
+                                  ("j nowhere", "undefined label"), ("same:\nsame:", "duplicate label")):
+                source.write_text(body)
+                with self.assertRaisesRegex(BuildError, message):
+                    build(unit.source, unit.spec, Config(root), root / "build")
 
     def test_origin_guess(self):
         def block(targets):

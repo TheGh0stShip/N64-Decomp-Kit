@@ -1,10 +1,9 @@
 """RSP microcode round trip: IMEM/DMEM extraction -> disassembly -> assembly -> byte comparison.
 
-Report only (wave 4b, item 13; closeout directive section 6).  Nothing here changes a unit class, a
-match, a coverage denominator or a credit: the output says how much of an RSP block the kit can
-write back as instructions and proves that the written text assembles to the same bytes.
+Reports describe instruction recovery. Assembly can also produce a relocatable text object for
+source builds. Projects establish a program's provenance separately.
 
-Text format (the assembler accepts exactly what the disassembler writes)
+Text format (the assembler accepts listings and symbolic source)
 -------------------------------------------------------------------------
 * One statement per line; ``#`` starts a comment.  ``.org N`` sets the IMEM/DMEM address of the next
   byte (no fill). ``.balign N`` emits zeros up to the next N-byte address for a power of two
@@ -21,6 +20,7 @@ Text format (the assembler accepts exactly what the disassembler writes)
 * Branch targets are absolute addresses in the listing's address space (``.org`` + 4 * index),
   printed unmasked so every 16-bit offset is written back exactly; the hardware uses the low 12 bits.
   ``j``/``jal`` print the full 28-bit target (``index << 2``); the RSP uses ``target & 0xFFC``.
+  A standalone ``label:`` names the current address for branch and jump operands.
 
 Decoding rule
 -------------
@@ -59,6 +59,7 @@ from . import rspid
 MASK = 0xFFFFFFFF
 IMEM_SIZE = 0x1000
 IMEM_START = 0x1000
+LABEL = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 
 
 class AsmError(ValueError):
@@ -414,17 +415,26 @@ def encode(line: str, pc: int = 0) -> int:
     return w | base << 21 | vt << 16 | _index(b, 15) << 7 | ((value // scale) & 0x7F)
 
 
-def assemble(text: str) -> bytes:
+def assemble(text: str, *, instructions_only: bool = False) -> bytes:
     """The listing format above -> bytes (``.org`` defaults to 0)."""
     out = bytearray()
     pc = 0
+    labels: dict[str, int] = {}
+    pending: list[tuple[int, int, int, str, str]] = []
     for n, raw_line in enumerate(text.splitlines(), 1):
         line = raw_line.split("#", 1)[0].strip()
         if not line:
             continue
         try:
+            if line.endswith(":"):
+                label = line[:-1]
+                if not LABEL.fullmatch(label) or label in labels:
+                    raise AsmError(f"invalid or duplicate label {label!r}")
+                labels[label] = pc
+                continue
             if line.startswith("."):
-                directive, _, rest = line.partition(" ")
+                directive, *operands = line.split(None, 1)
+                rest = operands[0] if operands else ""
                 args = [a.strip() for a in rest.split(",")] if rest.strip() else []
                 if directive == ".org" and len(args) == 1:
                     pc = _num(args[0], 0, MASK, ".org")
@@ -436,10 +446,14 @@ def assemble(text: str) -> bytes:
                     out.extend(bytes(padding))
                     pc += padding
                 elif directive == ".word" and args:
+                    if instructions_only:
+                        raise AsmError(".word is unavailable in instruction source")
                     for a in args:
                         out += struct.pack(">I", _num(a, 0, MASK, ".word"))
                         pc += 4
                 elif directive == ".byte" and args:
+                    if instructions_only:
+                        raise AsmError(".byte is unavailable in instruction source")
                     for a in args:
                         out.append(_num(a, 0, 0xFF, ".byte"))
                         pc += 1
@@ -448,11 +462,36 @@ def assemble(text: str) -> bytes:
                 continue
             if pc % 4:
                 raise AsmError(f"instruction at unaligned address 0x{pc:X}")
+            parts = line.split(None, 1)
+            if len(parts) == 2 and TABLE.get(parts[0].lower(), (None,))[0] in ("B1", "B2", "J"):
+                target = parts[1].rsplit(",", 1)[-1].strip()
+                if LABEL.fullmatch(target):
+                    pending.append((n, len(out), pc, line[:-len(target)], target))
+                    out.extend(bytes(4))
+                    pc += 4
+                    continue
             out += struct.pack(">I", encode(line, pc))
             pc += 4
         except AsmError as exc:
             raise AsmError(f"line {n}: {exc}") from None
+    for n, offset, pc, prefix, target in pending:
+        if target not in labels:
+            raise AsmError(f"line {n}: undefined label {target!r}")
+        try:
+            struct.pack_into(">I", out, offset, encode(f"{prefix}{labels[target]:#x}", pc))
+        except AsmError as exc:
+            raise AsmError(f"line {n}: {exc}") from None
     return bytes(out)
+
+
+def assemble_object(text: str) -> bytes:
+    """Build a big-endian ELF text object from RSP instructions and alignment."""
+    from ..match.relink import write_elf
+
+    body = assemble(text, instructions_only=True)
+    if not body:
+        raise AsmError("RSP text object is empty")
+    return write_elf([(".text", body, 6, 4, 0)])
 
 
 # --------------------------------------------------------------------------- round trip and reports

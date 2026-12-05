@@ -41,7 +41,7 @@ from . import asn64, custom_pipeline, normalize
 from .toolchain import Config
 
 PIPELINES = ("kmc+hook", "kmc+builtin", "kmc+as", "kmc+asn64", "kmc+atload", "kmc+atmacro", "kmc+asg", "kmc+gas",
-             "ido5.3", "ido7.1", "sn", "as", "gnu-as")
+             "ido5.3", "ido7.1", "sn", "as", "gnu-as", "rsp-as")
 TOOLCHAIN_OF = {"ido5.3": "ido53", "ido7.1": "ido71", "sn": "sn"}
 _CACHE_LOCK = threading.RLock()
 _CACHE_STATS = {"hits": 0, "misses": 0, "stores": 0}
@@ -508,6 +508,16 @@ def build(source: Path, spec: BuildSpec, cfg: Config, workdir: Path,
     stem = unit_dir / source.stem
     obj = Path(f"{stem}.o")
     pipe = spec.pipeline
+    if pipe == "rsp-as":
+        from ..analysis.rspasm import AsmError, assemble_object
+
+        if spec.flags or spec.normalizer_args or defines:
+            raise BuildError("rsp-as accepts only RSP source and link placement declarations")
+        try:
+            obj.write_bytes(assemble_object(source.read_text()))
+        except AsmError as error:
+            raise BuildError(str(error)) from error
+        return obj
     include_roots = list(inc_paths)
     include_options = ("-I", "-isystem", "-iquote", "-idirafter")
     index = 0

@@ -45,6 +45,8 @@ def header_pipeline(text: str) -> str | None:
         up = line.upper()
         if up.startswith("# GNU-AS;"):
             return "gnu-as"
+        if up.startswith("# RSP-AS;"):
+            return "rsp-as"
         if "IDO" in up:
             return "ido7.1" if "7.1" in up else "ido5.3"
         if "SN_" in up or "SN GCC" in up:
@@ -93,7 +95,7 @@ def parse(path: Path, project: Path, rom_to_vram, pipeline: str | None = None,
             flag_text = rest[0] if rest and not DIGEST.fullmatch(rest[0].strip()) else ""
             source = project / src
             row_pipe = pipe
-            if source.suffix in (".s", ".S") and not flag_text and pipe != "gnu-as":
+            if source.suffix in (".s", ".S") and not flag_text and pipe not in ("gnu-as", "rsp-as"):
                 row_pipe = "as"
             spec = split_flags(shlex.split(flag_text), "kmc" if row_pipe == "kmc" else row_pipe)
             if spec.pipeline == "kmc":
