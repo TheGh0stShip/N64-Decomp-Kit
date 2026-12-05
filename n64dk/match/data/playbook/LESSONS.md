@@ -11,7 +11,14 @@
   block-scoped command pointer per command.
 - Before typing a global, check its type in the project's matched sources (`neighbours`): an `lh` of an s32
   global means `x >> 16`.
+- Before changing local lifetimes to fix a register-only diff, check the caller and callee together. Read
+  argument setup through the call's delay slot and compare it with the registers the callee reads before
+  assigning them. A missing second argument to Madden's `func_800167FC` changed the caller's register
+  allocation. Restoring that argument made the caller match.
 - A jump table or literal in another unit's rodata needs `--section-base=.rodata:ADDR` (exact prints the base).
+- Count verified switch entries when an object's constant pool extends into adjacent data. Madden had 23
+  four-byte entries followed by a separate object at the next address. Declaring
+  `--section-size=.rodata:0x5C` let the verifier check all 23 entries and validate the object tail as padding.
 - A file whose `try` says MATCH and whose only `exact` complaint is a symbol name is fixed by the name or a
   `--symbol` pin, not by changing the C.
 - Twins (identical code at other addresses, relocations masked): match one, then write the twin with the twin's
@@ -37,6 +44,9 @@
 - For a shifted overlay, use the image mapping and reviewed catalogue to establish linked call targets.
   Add those linked aliases to the symbol inputs and replay the same C. Keep calls outside that image
   pending until their target overlay has independent evidence.
+- Check the word after the final return delay slot before changing function boundaries. A direct call to
+  Madden's allocation helper lands four bytes after the old catalogue start. Its stack adjustment and
+  the preceding function's return establish the intervening word as a separate source span.
 - Recover archived near matches by checking whether their first difference comes from the assembler.
   Madden's literal-pair cases matched once the existing generic ASN64 recipe expanded `li.d` into two word
   loads. Record the text and literal pool proofs together.
