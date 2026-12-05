@@ -932,10 +932,31 @@ def match_batch(args):
         return 1 if summary["failed"] else 0
     if sys.stderr.isatty():
         print(file=sys.stderr)
+    def why(o) -> str:
+        """What keeps a unit from ``exact``: the build or comparison error, else what the strict
+        proof still assumes or refuses (a bare "section mismatch" sent people looking at data
+        when a symbol was merely undeclared)."""
+        said = o.error or (o.result.error if o.result and o.result.error else "") \
+            or (o.result.diff.summary() if o.result and o.result.diff else "")
+        if said:
+            return said
+        if o.digest_ok is False:
+            return "digest mismatch"
+        proof = getattr(o, "proof", None)
+        if proof is not None:
+            parts = []
+            names = [a.name for a in proof.assumptions]
+            if names:
+                parts.append("undeclared (pin with --symbol=/--section-base=): " + ", ".join(names[:6])
+                             + (f" and {len(names) - 6} more" if len(names) > 6 else ""))
+            parts += list(proof.conflicts[:2]) + list(proof.notes[:2])
+            parts += [f"{row['section']} {row['status']}" for row in proof.sections if row.get("status") != "equal"]
+            if parts:
+                return "; ".join(parts)
+        return "section mismatch"
+
     lines = [f"{'MATCH' if o.exact else 'ASSUM' if o.exploratory_exact else 'FAIL '} [{o.spec.pipeline}] {o.name}: 0x{o.vram:08X} (0x{o.size:X} bytes)"
-             + ("" if o.exact else " -- " + (o.error or (o.result.error if o.result and o.result.error else "")
-                                             or (o.result.diff.summary() if o.result and o.result.diff else
-                                                 "digest mismatch" if o.digest_ok is False else "section mismatch")))
+             + ("" if o.exact else " -- " + why(o))
              for o in outs]
     lines.append(f"Verified {summary['exact']}/{summary['units']} units, {summary['text_bytes']} code bytes, "
                  f"{summary['data_bytes']} data bytes ({', '.join(f'{k} {v}' for k, v in summary['by_pipeline'].items())})")
