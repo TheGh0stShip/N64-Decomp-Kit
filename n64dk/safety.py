@@ -523,36 +523,51 @@ _held = threading.local()
 
 # Processes a SIGTERM must take down with the job: tool process groups (compilers run in their
 # own sessions, so a signal to the job's group does not reach them) and forked workers.
-_TOOL_GROUPS: set[int] = set()
-_CHILDREN: set[int] = set()
+# Writers serialize updates. SIGTERM can interrupt a writer on the main thread, so
+# the handler reads immutable snapshots without taking the writer's lock.
+_TOOL_GROUPS: frozenset[int] = frozenset()
+_CHILDREN: frozenset[int] = frozenset()
 _REGISTRY_LOCK = threading.Lock()
+_REGISTRY_PID = os.getpid()
 
 
 def register_tool(pid: int) -> None:
+    global _TOOL_GROUPS
     with _REGISTRY_LOCK:
-        _TOOL_GROUPS.add(pid)
+        _TOOL_GROUPS = _TOOL_GROUPS.union((pid,))
 
 
 def unregister_tool(pid: int) -> None:
+    global _TOOL_GROUPS
     with _REGISTRY_LOCK:
-        _TOOL_GROUPS.discard(pid)
+        _TOOL_GROUPS = _TOOL_GROUPS.difference((pid,))
 
 
 def register_child(pid: int) -> None:
     """A forked worker of this job: SIGTERM is forwarded to it (it runs the same handler)."""
+    global _CHILDREN
     with _REGISTRY_LOCK:
-        _CHILDREN.add(pid)
+        _CHILDREN = _CHILDREN.union((pid,))
 
 
 def unregister_child(pid: int) -> None:
     """A forked worker that has been reaped: its pid may be reused, so it is no longer signalled."""
+    global _CHILDREN
     with _REGISTRY_LOCK:
-        _CHILDREN.discard(pid)
+        _CHILDREN = _CHILDREN.difference((pid,))
 
 
 def forked() -> None:
     """Call first thing in a forked worker: the parent's registrations are not its own, and the
     worker stops (SIGTERM: its tools' groups killed, see ``_terminate``) when its parent dies."""
+    global _TOOL_GROUPS, _CHILDREN, _REGISTRY_LOCK, _REGISTRY_PID, _USAGE_LOCK
+    # Other parent threads may have held these locks at fork. Only this worker remains here.
+    _REGISTRY_LOCK = threading.Lock()
+    _USAGE_LOCK = threading.Lock()
+    _TOOL_GROUPS = frozenset()
+    _CHILDREN = frozenset()
+    _REGISTRY_PID = os.getpid()
+    TOOL_USAGE.clear()                     # the parent's counters are the parent's to report
     if sys.platform.startswith("linux") and pdeathsig_mode() != "off":
         try:
             parent = os.getppid()
@@ -561,11 +576,6 @@ def forked() -> None:
                 os.kill(os.getpid(), signal.SIGTERM)
         except Exception:                                    # noqa: BLE001 - a guard, never a failure
             pass
-    with _REGISTRY_LOCK:
-        _TOOL_GROUPS.clear()
-        _CHILDREN.clear()
-    with _USAGE_LOCK:                       # the parent's counters are the parent's to report
-        TOOL_USAGE.clear()
     try:
         from .match import pipeline
         pipeline.reset_counters()
@@ -578,8 +588,8 @@ def _terminate(owner: int, lease_path: Path | None) -> None:
     thread pool's exit waits for every queued task, so the job ran on (measured: a decompile-run
     outlived its timeout).  Kill the tools' process groups, forward the signal to forked workers,
     remove the lease in the owning process (the kernel releases the flock), and exit."""
-    with _REGISTRY_LOCK:
-        groups, children = list(_TOOL_GROUPS), list(_CHILDREN)
+    # A worker can receive SIGTERM before forked() resets the inherited registry.
+    groups, children = (_TOOL_GROUPS, _CHILDREN) if os.getpid() == _REGISTRY_PID else ((), ())
     for group in groups:
         try:
             os.killpg(group, signal.SIGKILL)

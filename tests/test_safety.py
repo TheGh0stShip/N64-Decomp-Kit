@@ -358,6 +358,38 @@ class CombinedCeilingTest(unittest.TestCase):
 
 
 class TerminateEverythingTest(unittest.TestCase):
+    def test_sigterm_releases_forked_worker_pipe_while_registry_is_locked(self):
+        script = """
+import os
+import signal
+from pathlib import Path
+from n64dk import safety
+
+with safety.heavy_job("test", Path("."), force=True):
+    worker = os.fork()
+    if worker == 0:
+        safety.forked()
+        with safety._REGISTRY_LOCK:
+            os.kill(os.getpid(), signal.SIGTERM)
+        os._exit(1)
+    _, status = os.waitpid(worker, 0)
+    print(os.waitstatus_to_exitcode(status))
+"""
+        with tempfile.TemporaryDirectory(prefix="n64dk-test-term-registry-") as folder:
+            env = {**os.environ, "N64DK_STATE_DIR": folder, "PYTHONPATH": os.getcwd()}
+            with subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, env=env, text=True,
+                                  start_new_session=True) as job:
+                try:
+                    # Both processes inherit this pipe. EOF requires the worker to exit too.
+                    stdout, stderr = job.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(job.pid, signal.SIGKILL)
+                    job.communicate()
+                    raise
+        self.assertEqual(job.returncode, 0, stderr)
+        self.assertEqual(stdout.strip(), "143")
+
     def test_sigterm_stops_thread_pools_forked_workers_and_tools(self):
         """Regression: SIGTERM raised SystemExit, and a thread pool's exit waited for every queued
         task, so a timed-out decompile-run kept running orphaned (measured).  Now the job, its
@@ -417,7 +449,7 @@ class WeightedSlotsTest(unittest.TestCase):
         script = ("import json, os, sys, time\nfrom n64dk import safety\nweight = int(sys.argv[1])\n"
                   "for _ in range(3):\n"
                   "    with safety.token('compile', weight=weight):\n"
-                  "        start = time.time(); time.sleep(0.12); end = time.time()\n"
+                  "        start = time.monotonic_ns(); time.sleep(0.12); end = time.monotonic_ns()\n"
                   "    with open(os.environ['N64DK_STATE_DIR'] + '/spans.txt', 'a') as sink:\n"
                   "        sink.write(json.dumps([start, end, weight]) + '\\n')\n")
         jobs = [subprocess.Popen([sys.executable, "-c", script, str(w)], env=env) for w in (1, 2, 1, 2, 1, 2, 1, 1)]
