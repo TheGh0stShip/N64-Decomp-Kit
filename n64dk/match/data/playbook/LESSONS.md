@@ -16,6 +16,11 @@
   signed delta used by the filter and the distance used by later comparisons. An inlined helper
   with an explicit signed absolute-value branch can preserve those lifetimes through KMC scheduling.
   Check the full function and any switch table after making the change.
+- For a packed callback argument, read the callback's unpacking code to establish each field's
+  width and signed interpretation. Try a word-width accumulator and separate unsigned shifts
+  and mask operations. Check whether the command index remains live across a nullable table
+  lookup. A branch-local entry pointer and a separate shifted index can recover their retail
+  registers even when the final OR and argument setup still schedule differently.
 - A lone operand reversal in an address addition can still block a byte match. An odd-vertex lookup
   reproduced the target order when written as a 32-bit byte offset plus the base address. Verify the
   stride, alignment, and target pointer width before trying this form.
