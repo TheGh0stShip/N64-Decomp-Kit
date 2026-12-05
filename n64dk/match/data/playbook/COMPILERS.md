@@ -101,6 +101,13 @@ those). Try both lanes for every function; a unit already covered by an assembly
   A local snapshot taken only after checking the bounds can feed both value
   comparisons and avoid a duplicate load. Check equality at both bounds,
   reversed bounds, and the register operands before treating the clamp as exact.
+- For signed comparisons after wrapping fixed-point addition, subtraction,
+  or negation, perform the arithmetic in the corresponding unsigned width
+  and convert to the target's signed type at the comparison or store.
+  Check the signed endpoints as well as ordinary coordinates. Keep the
+  promoted flag result separate from the narrow loaded or stored field when
+  the same mask stays live across branches. Compare register allocation and
+  trace writes when a second store can hide an earlier missing store.
 - `-fno-expensive-optimizations` can also retain masks and change scheduling.
   `-O0` commonly uses `$fp` frames and places locals on the stack.
 - A signed 32-by-32 multiply followed by a 16-bit rescale can come from a
