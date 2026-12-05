@@ -105,33 +105,39 @@ def scan_c(source: str) -> ProvenanceResult:
     return ProvenanceResult(Verdict.GENUINE_C, ("no forbidden assembly escape found",))
 
 
-_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*(?:"([^"\n]+)"|<([^>\n]+)>)', re.MULTILINE)
 HEADER_SUFFIXES = (".h", ".hpp", ".hh", ".def")
 _ASSEMBLY_DEPENDENCY = re.compile(r"(?:^|[;:])[ \t]*\.(?:include|incbin)\b", re.MULTILINE | re.IGNORECASE)
 
 
 def scan_c_file(path: Path, include_dirs: tuple[Path, ...] = (), _seen: set | None = None) -> ProvenanceResult:
-    """``scan_c`` over ``path`` and every file it includes by a quoted name.
+    """``scan_c`` over ``path`` and the files it includes.
 
     The escape scan reads tokens, and the tokens of a unit are not all in its own file: a source
     that is one ``#include "body.inc"`` away from an assembly block is that assembly block. Quoted
     includes also search beside the including file, and both forms search ``include_dirs``. One that cannot be
     found is no finding when it is a header by name (project include paths are not always known
     here); any other file included as code and not found is reported, because its content decides
-    what the unit is."""
+    what the unit is. A dependency expression that cannot be resolved leaves provenance unknown."""
+    from .pipeline import include_directives
+
     seen = _seen if _seen is not None else set()
     path = Path(path)
     key = str(path.resolve())
-    if key in seen or len(seen) > 400:
+    if key in seen:
         return ProvenanceResult(Verdict.GENUINE_C, ("no forbidden assembly escape found",))
+    if len(seen) > 400:
+        return ProvenanceResult(Verdict.INSUFFICIENT, ("include scan exceeded its file limit",))
     seen.add(key)
-    source = path.read_text(errors="replace")
-    local = scan_c(source)
+    data = path.read_bytes()
+    local = scan_c(data.decode(errors="replace"))
     reasons = list(local.reasons) if local.verdict is Verdict.FORBIDDEN else []
-    spliced = source.replace("\\\r\n", "").replace("\\\n", "")
-    for quoted, angled in _INCLUDE.findall(re.sub(r"/\*.*?\*/", " ", spliced, flags=re.DOTALL)):
-        name = quoted or angled
-        roots = (path.parent, *include_dirs) if quoted else include_dirs
+    unresolved = []
+    for delimiter, raw_name in include_directives(data):
+        if delimiter is None:
+            unresolved.append("unresolved-computed-include")
+            continue
+        name = raw_name.decode(errors="surrogateescape")
+        roots = (path.parent, *include_dirs) if delimiter == b'"' else include_dirs
         found = next((base / name for base in roots if (base / name).is_file()), None)
         if found is None:
             if not name.lower().endswith(HEADER_SUFFIXES):
@@ -141,8 +147,12 @@ def scan_c_file(path: Path, include_dirs: tuple[Path, ...] = (), _seen: set | No
         if inner.verdict is Verdict.FORBIDDEN:
             reasons += [reason if reason.startswith(("included:", "unresolved")) else f"included:{reason}"
                         for reason in inner.reasons]
+        elif inner.verdict is Verdict.INSUFFICIENT:
+            unresolved.extend(inner.reasons)
     if reasons:
         return ProvenanceResult(Verdict.FORBIDDEN, tuple(dict.fromkeys(reasons)))
+    if unresolved:
+        return ProvenanceResult(Verdict.INSUFFICIENT, tuple(dict.fromkeys(unresolved)))
     return ProvenanceResult(Verdict.GENUINE_C, ("no forbidden assembly escape found",))
 
 

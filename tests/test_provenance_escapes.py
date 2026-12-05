@@ -93,6 +93,10 @@ class IncludedEscapeTest(unittest.TestCase):
             (includes / "wrapper.h").write_text('#include "body.inc"\n')
             (includes / "body.inc").write_text('__asm__("nop");\n')
             self.assertEqual(classify_source(source, include_dirs=(includes,)).reasons, ("included:inline-asm",))
+            (includes / "wrapper.h").write_text('#define BODY "body.inc"\n#include BODY /* selected body */\n')
+            self.assertEqual(classify_source(source, include_dirs=(includes,)).verdict, Verdict.FORBIDDEN)
+            (includes / "wrapper.h").write_text('#include_next <wrapper.h>\n')
+            self.assertEqual(classify_source(source, include_dirs=(includes,)).verdict, Verdict.INSUFFICIENT)
 
 
 if __name__ == "__main__":
