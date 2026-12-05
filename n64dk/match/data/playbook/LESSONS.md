@@ -9,6 +9,9 @@
   splitting `x = (a << 8) | b` into `x = a; x <<= 8; x |= b;` changes the code.
 - A loop state with a narrow signed type can change register allocation even when it only holds zero
   and one. Test such a state independently from the loop counter and recompile the whole function.
+- If an absolute-value expression negates the destination register but retail negates the input
+  register, try a copy followed by a conditional negation. Give distinct loops their own temporaries
+  when reusing a temporary causes GCC to coalesce the input and output.
 - A lone operand reversal in an address addition can still block a byte match. An odd-vertex lookup
   reproduced the target order when written as a 32-bit byte offset plus the base address. Verify the
   stride, alignment, and target pointer width before trying this form.
