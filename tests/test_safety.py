@@ -276,11 +276,21 @@ class TokenTest(unittest.TestCase):
         never more than two at once (start/end times are recorded and replayed)."""
         folder = Path(tempfile.mkdtemp(prefix="n64dk-test-tokens-"))
         env = {**os.environ, "N64DK_STATE_DIR": str(folder), "N64DK_TOKENS_COMPILE": "2", "PYTHONPATH": os.getcwd()}
-        script = ("import json, os, time\nfrom n64dk import safety\n"
-                  "for _ in range(3):\n"
+        script = ("import json, os, time\nfrom pathlib import Path\nfrom n64dk import safety\n"
+                  "folder = Path(os.environ['N64DK_STATE_DIR'])\n"
+                  "for attempt in range(3):\n"
                   "    with safety.token('compile'):\n"
-                  "        start = time.time(); time.sleep(0.15); end = time.time()\n"
-                  "    with open(os.environ['N64DK_STATE_DIR'] + '/spans.txt', 'a') as sink:\n"
+                  "        start = time.monotonic_ns()\n"
+                  "        if attempt == 0:\n"
+                  "            (folder / ('holder-' + str(os.getpid()))).touch()\n"
+                  "            deadline = time.monotonic() + 10\n"
+                  "            while len(list(folder.glob('holder-*'))) < 2:\n"
+                  "                if time.monotonic() >= deadline:\n"
+                  "                    raise RuntimeError('two processes did not acquire tokens')\n"
+                  "                time.sleep(0.01)\n"
+                  "        time.sleep(0.15)\n"
+                  "        end = time.monotonic_ns()\n"
+                  "    with (folder / 'spans.txt').open('a') as sink:\n"
                   "        sink.write(json.dumps([start, end]) + '\\n')\n")
         jobs = [subprocess.Popen([sys.executable, "-c", script], env=env) for _ in range(6)]
         for job in jobs:
