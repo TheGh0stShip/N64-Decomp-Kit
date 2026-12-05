@@ -672,9 +672,12 @@ def resolve(store: CaseStore, image: str, name: str, vram: int, target: bytes, e
     #     with the other edits; what the search leaves of the budget goes to the forms of its best
     #     source (stage 5c).
     from . import handforms
-    assisted = handforms.fixed_register_multiply_sites(target)
+    shapes = handforms.fixed_register_multiply_shapes(target)
+    assisted = sorted(site for sites in shapes.values() for site in sites)
     if assisted:
         case.stages.append({"stage": "assisted-class", "kind": "fixmul", "sites": assisted[:8],
+                            "forms": {shape: {"count": len(sites), "sites": sites[:8]}
+                                      for shape, sites in shapes.items()},
                             "note": "fixed-register multiply signature merits an assembly provenance review"})
     hand_causes = [c.id for c in ranked]
     hand_reserve = 0

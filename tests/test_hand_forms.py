@@ -182,6 +182,13 @@ class FormTest(unittest.TestCase):
         self.assertEqual(handforms.fixed_register_multiply_sites(_code(words)), [8])
         self.assertEqual(handforms.fixed_register_multiply_sites(_code(words[:-1])), [])
 
+    def test_fixed_register_multiply_distinguishes_shift_order(self):
+        before = [0x00047203, 0x00057A03, 0x01CF0018, 0x00001012, 0, 0]
+        after = [0x00850018, 0x00007010, 0x00007812, 0x000E7400, 0x000F7C02, 0x01CF1025]
+        forms = handforms.fixed_register_multiply_shapes(_code(before + after + before))
+        self.assertEqual(forms, {"operands shifted before multiply": [8, 56],
+                                 "high/low halves combined after multiply": [24]})
+
     def test_the_search_has_the_forms_as_its_hand_family(self):
         found = [v for v in iterate.variants(PAIR_GLOBALS, "func_800A3294", ("hand",))]
         self.assertTrue(found and all(v.family == "hand" for v in found))

@@ -422,25 +422,30 @@ def fixmul_sites(target: bytes) -> list[int]:
     return sites
 
 
-def fixed_register_multiply_sites(target: bytes) -> list[int]:
-    """Return multiply offsets for the contiguous t6/t7 fixed-point signatures."""
+def fixed_register_multiply_shapes(target: bytes) -> dict[str, list[int]]:
+    """Group multiply offsets by the two contiguous t6/t7 fixed-point forms."""
     words = _words(target)
-    sites = []
+    sites: dict[str, list[int]] = {}
     for index, word in enumerate(words):
         # mult rs,rt; mfhi t6; mflo t7; sll t6,16; srl t7,16; or rd,t6,t7
         if (word & 0xFC00FFFF == 0x18 and index + 5 < len(words)
                 and words[index + 1:index + 5]
                 == [0x00007010, 0x00007812, 0x000E7400, 0x000F7C02]
                 and words[index + 5] & 0xFFFF07FF == 0x01CF0025):
-            sites.append(index * 4)
+            sites.setdefault("high/low halves combined after multiply", []).append(index * 4)
         # sra t6,rs,8; sra t7,rt,8; mult t6,t7; mflo rd; nop; nop
         elif (word == 0x01CF0018 and 2 <= index and index + 3 < len(words)
               and words[index - 2] & 0xFFE0FFFF == 0x00007203
               and words[index - 1] & 0xFFE0FFFF == 0x00007A03
               and words[index + 1] & 0xFFFF07FF == 0x12
               and words[index + 2:index + 4] == [0, 0]):
-            sites.append(index * 4)
+            sites.setdefault("operands shifted before multiply", []).append(index * 4)
     return sites
+
+
+def fixed_register_multiply_sites(target: bytes) -> list[int]:
+    """Return all detected multiply offsets in instruction order."""
+    return sorted(offset for sites in fixed_register_multiply_shapes(target).values() for offset in sites)
 
 
 # ------------------------------------------------------------------------------ selection
