@@ -114,9 +114,9 @@ def link_image(start: int, size: int, spans: list[SourceSpan], cfg: Config,
             try:
                 data = _relocate(elf, primary, bases, pinned)
                 difference = len(data) - unit.size
-                if not -15 <= difference <= 15 or any(data[unit.size:]):
+                if not 0 <= difference <= 15 or any(data[unit.size:]):
                     raise SourceLinkError(f"{primary} length 0x{len(data):X} disagrees with owned size")
-                data = data[:unit.size].ljust(unit.size, b"\0")
+                data = data[:unit.size]
                 if hashlib.sha256(data).hexdigest() != unit.digest:
                     raise SourceLinkError(f"{primary} digest disagrees with manifest")
                 offset = unit.vram - start

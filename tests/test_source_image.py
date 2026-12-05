@@ -68,3 +68,9 @@ class SourceImageTests(unittest.TestCase):
                          [(name, 0, 0, None, 1, 0)], {".text": [(0, R_MIPS_32, name)]})
         with self.assertRaisesRegex(SourceLinkError, "undefined symbol"):
             self.run_link([span], {"a": blob}, 4, SymbolMap({"other": 1}))
+
+    def test_short_section_cannot_synthesize_owned_zero_bytes(self):
+        span = self.span("a", self.base, b"code" + bytes(4))
+        blob = write_elf([(".text", b"code", 6, 4, 0)])
+        with self.assertRaisesRegex(SourceLinkError, "disagrees with owned size"):
+            self.run_link([span], {"a": blob}, 8)
