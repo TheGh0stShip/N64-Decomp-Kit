@@ -564,10 +564,20 @@ def source_problems(path: Path, include_dirs=()) -> tuple[list[str], list[str]]:
 
 def _header(ws: Workspace, fn: Function) -> str:
     row = ws.unit_for(fn.image, fn.vram, fn.size)
-    st = f"unit {row['source']} ({Path(row['manifest']).name})" if row else "no unit (not matched)"
+    ownership = "no overlapping manifest unit"
+    if row:
+        start = row["vram"]
+        end = start + row["size"]
+        if start == fn.vram and end == fn.vram + fn.size:
+            relationship = "same declared unit boundary"
+        elif start <= fn.vram and fn.vram + fn.size <= end:
+            relationship = "inside a larger declared unit"
+        else:
+            relationship = "partially overlaps a declared unit"
+        ownership = f"{relationship} 0x{start:08X}..0x{end:08X} {row['source']} ({row['manifest']})"
     off = fn.vram - ws.image(fn.image).delta
     return (f"== {fn.image} {fn.name} real 0x{fn.vram:08X} size 0x{fn.size:X} ({fn.size}) image offset 0x{off:X}; "
-            f"{st}" + (" [true range given]" if fn.true_range else ""))
+            f"{ownership}" + (" [true range given]" if fn.true_range else ""))
 
 
 def _label(spec, flags) -> str:

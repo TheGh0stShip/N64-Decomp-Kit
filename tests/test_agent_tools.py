@@ -92,6 +92,22 @@ class ClassifyAndBoundaryTests(unittest.TestCase):
         self.assertEqual((found["start"], found["size"], found["frame"]), (BASE, 32, 0x18))
         self.assertEqual([r["name"] for r in found["catalogue"]], ["piece"])
 
+    def test_header_reports_aggregate_ownership_after_address_translation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "n64dk.toml").write_text(
+                '[images.overlay]\npath = "image.bin"\nvram_delta = 0x80000000\n'
+                'manifests = [{ path = "units.tsv", pipeline = "kmc+builtin" }]\n')
+            (root / "units.tsv").write_text("0x300\t0x50\tsrc/aggregate.c\t-O2\t0\n")
+            ws = tools.Workspace(root)
+            member = tools.Function("overlay", "member", BASE + 0x330, 0x10)
+            partial = tools.Function("overlay", "partial", BASE + 0x340, 0x20)
+            own = tools.Function("overlay", "own", BASE + 0x300, 0x50)
+            self.assertIn("inside a larger declared unit 0x80000300..0x80000350 src/aggregate.c",
+                          tools._header(ws, member))
+            self.assertIn("partially overlaps a declared unit", tools._header(ws, partial))
+            self.assertIn("same declared unit boundary", tools._header(ws, own))
+
     def test_playbook_is_package_data_and_title_independent(self):
         for name in ("BRIEF.md", "COMPILERS.md", "TECHNIQUES.md", "LESSONS.md"):
             text = stage.playbook_text(name)
