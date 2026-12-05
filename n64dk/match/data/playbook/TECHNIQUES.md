@@ -65,6 +65,9 @@ Extension, mask or compare forms differ.
 - Real aggregates: offsets read through casts (`*(s16 *)(p + 0x1C)`) compile to other code than fields of a struct
   (`p->x`); IDO in particular keeps false stack temporaries for the cast form. Rebuild the struct (nested ones
   too) from the offsets used across the function and its matched neighbours.
+- Before typing printable bytes as a string, follow references through its pointer table. Signed byte loads at
+  offsets 0 and 1 followed by bound comparisons, a two-byte stride and a zero first field identify a
+  terminated range list. Check the consumer's index domain and verify the compiled table and its targets.
 
 ## unwritten
 No draft, or nothing close.
