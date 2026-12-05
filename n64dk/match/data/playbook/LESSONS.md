@@ -50,6 +50,10 @@
 - Count verified switch entries when an object's constant pool extends into adjacent data. For 23
   four-byte entries, use `--section-size=.rodata:0x5C` to check the entire table and validate the object
   tail as padding.
+- Before closing an apparent alignment gap, compare it with the bytes actually emitted past the
+  preceding section's owned extent. The same compiler and assembler recipe must still reproduce
+  the owner's text and its relocated data. A recipe that emits the right padding but changes the
+  owner's text is only a diagnostic result.
 - When a compiled routine emits literal data in a different image range, verify that placement as well
   as the text. A separately owned typed data object can share string definitions with the routine's
   local array initializers and provide those bytes to a source-only link.
