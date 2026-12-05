@@ -90,6 +90,10 @@
 - When boot code performs volatile I/O writes and then reads an offset header, model the header access
   with its evidenced width and order. Try advancing the original address variable by that offset before
   passing it to the decoder to preserve the address's live range through call setup.
+- In a bytewise decoder, try a shared halfword counter with a separate halfword increment temporary
+  when retail narrows the increment before the comparison. For a two-byte copy distance, folding the
+  high-byte shift into its read can change load order. Verify the resulting loop against an overlapping
+  copy fixture as well as the original instruction bytes.
 - For a shifted overlay, use the image mapping and reviewed catalogue to establish linked call targets.
   Add those linked aliases to the symbol inputs and replay the same C. Keep calls outside that image
   pending until their target overlay has independent evidence.
