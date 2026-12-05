@@ -35,7 +35,7 @@ def _hex(value) -> int:
     return int(str(value), 16) if isinstance(value, str) else int(value)
 
 
-def program_layout(init_project: Path) -> tuple[dict, list[dict]]:
+def program_layout(init_project: Path, rom_size: int | None = None) -> tuple[dict, list[dict]]:
     """Return declared ROM segment placements and the survey's unresolved program candidates."""
     path = Path(init_project) / "survey" / "layout.json"
     if not path.is_file():
@@ -46,12 +46,29 @@ def program_layout(init_project: Path) -> tuple[dict, list[dict]]:
         return {}, []
     except (OSError, ValueError) as error:
         raise rl.RelinkError(f"{path}: cannot read the program layout: {error}") from error
+    segments = {}
     try:
-        segments = {item["name"]: {"rom": _hex(item["rom"]), "rom_end": _hex(item["rom_end"]), "codec": item.get("codec")}
-                    for item in layout.get("code_segments") or []}
+        entries = list(layout.get("code_segments") or [])
+        main = layout.get("main") or {}
+        if main.get("kind") == "rom":
+            entries.append({"name": "main", "rom": main["rom"], "rom_end": main["rom_end"]})
+        for item in entries:
+            name = item["name"]
+            if not isinstance(name, str) or not name or name in segments:
+                raise ValueError(f"invalid or duplicate name {name!r}")
+            start, end = _hex(item["rom"]), _hex(item["rom_end"])
+            if start < 0 or start >= end or (rom_size is not None and end > rom_size):
+                raise ValueError(f"{name}: ROM range 0x{start:X}..0x{end:X} is outside the cartridge or empty")
+            segments[name] = {"rom": start, "rom_end": end, "codec": item.get("codec")}
+        unplaced = layout.get("code_not_placed") or []
+        if not isinstance(unplaced, list):
+            raise ValueError("code_not_placed must be an array")
+        if main.get("kind") == "packed" and "main" not in segments:
+            unplaced = [*unplaced, {"name": "main", "rom": main.get("rom"), "rom_end": main.get("rom_end"),
+                                    "reason": "the packed main program has no declared cartridge segment"}]
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise rl.RelinkError(f"{path}: invalid program segment: {error}") from error
-    return segments, layout.get("code_not_placed") or []
+    return segments, unplaced
 
 
 def extract_program_segment(rom: bytes, segment: dict) -> bytes:
@@ -101,7 +118,7 @@ def relink_cartridge(project_tree, init_project, build, *, rom: bytes, images: d
     from ..assets import codecboundary as cb
     build = Path(build)
     build.mkdir(parents=True, exist_ok=True)
-    segments, unplaced = program_layout(init_project)
+    segments, unplaced = program_layout(init_project, len(rom))
     parts, per_image, linked_source = [], {}, {"text": 0, "data": 0}
     for name, (data, delta, is_rom) in sorted(images.items()):
         report = relink_fn(project_tree, name, build / name, data=data, delta=delta, is_rom=is_rom, cfg=cfg,
@@ -129,14 +146,17 @@ def relink_cartridge(project_tree, init_project, build, *, rom: bytes, images: d
             row["placed"] = "not placed: the relink kept no image"
             blockers.append(row["placed"])
             continue
+        segment = segments.get(name)
         if is_rom:
             start = _hex(report["extent"]["rom_offset"])
+            if segment is not None and (segment["codec"] or (start, start + len(linked))
+                                        != (segment["rom"], segment["rom_end"])):
+                blockers.append("the relinked image does not cover the declared ROM program range exactly")
             parts.append({"rom": start, "data": linked, "cls": "linked", "owner": f"linked:{name}"})
             row["placed"] = f"ROM 0x{start:X}"
             linked_source["text"] += row["source_text_bytes"]
             linked_source["data"] += row["source_data_bytes"]
             continue
-        segment = segments.get(name)
         if segment is None:
             row["placed"] = "not placed: the survey records no ROM range for this image"
             blockers.append(row["placed"])

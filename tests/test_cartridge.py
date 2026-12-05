@@ -152,6 +152,35 @@ class CartridgeTest(unittest.TestCase):
         self.assertFalse(report["declared_program_rebuilt"])
         self.assertEqual(report["unplaced_program_candidates"], [unplaced])
 
+    def test_an_exact_rom_can_still_leave_part_of_the_declared_main_program_unbuilt(self):
+        layout = {"main": {"kind": "rom", "rom": "0x1000", "rom_end": "0x1080"}}
+        (self.init / "survey" / "layout.json").write_text(json.dumps(layout))
+        rom = rom_with()
+        report = cart.relink_cartridge(self.root / "tree", self.init, self.root / "build-short", rom=rom,
+                                       images={"main": (rom, 0x80000400 - 0x1000, True)}, relink_fn=Relinks())
+        self.assertTrue(report["rom_sha1_match"])
+        self.assertFalse(report["declared_program_rebuilt"])
+        self.assertIn("the relinked image does not cover the declared ROM program range exactly",
+                      report["images"]["main"]["program_rebuild_blockers"])
+
+    def test_duplicate_and_out_of_range_segments_are_refused(self):
+        segment = {"name": "overlay", "rom": "0x2000", "rom_end": "0x2100"}
+        path = self.init / "survey" / "layout.json"
+        path.write_text(json.dumps({"code_segments": [segment, segment]}))
+        with self.assertRaisesRegex(cart.rl.RelinkError, "duplicate name"):
+            cart.program_layout(self.init, 0x3000)
+        path.write_text(json.dumps({"code_segments": [{**segment, "rom_end": "0x3100"}]}))
+        with self.assertRaisesRegex(cart.rl.RelinkError, "outside the cartridge"):
+            cart.program_layout(self.init, 0x3000)
+
+    def test_a_packed_main_without_physical_mapping_is_reported(self):
+        layout = {"main": {"kind": "packed", "rom": "0x2000", "rom_end": "0x2400"}}
+        (self.init / "survey" / "layout.json").write_text(json.dumps(layout))
+        segments, unresolved = cart.program_layout(self.init)
+        self.assertEqual(segments, {})
+        self.assertEqual(unresolved[0]["name"], "main")
+        self.assertIn("no declared cartridge segment", unresolved[0]["reason"])
+
 
     def test_an_uncompressed_copied_segment_is_linked_at_its_rom_offset(self):
         rom = bytearray(rom_with())

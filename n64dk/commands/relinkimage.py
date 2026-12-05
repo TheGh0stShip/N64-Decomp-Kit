@@ -122,7 +122,7 @@ def relink_cartridge(args):
             return _refuse("--rom cannot replace multiple distinct cartridge paths")
         try:
             reference = Rom.load(rom_override)
-            segments, _unplaced = cart.program_layout(project_root)
+            segments, _unplaced = cart.program_layout(project_root, len(reference.data))
         except (OSError, ValueError, rl.RelinkError) as error:
             return _refuse(error)
         expected = imagemod.recorded_rom_sha1(project_root)
