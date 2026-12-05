@@ -84,6 +84,18 @@ class SourceImageTests(unittest.TestCase):
         with self.assertRaisesRegex(SourceLinkError, "disagrees with linked data"):
             self.run_link([span], {"a": obj}, 4, external_data=wrong)
 
+    def test_external_data_can_use_adjacent_source_owners_and_rejects_conflicts(self):
+        code = b"code"
+        address = self.base - 8
+        span = self.span("a", self.base, code, **{".rodata": address})
+        blob = write_elf([(".text", code, 6, 4, 0), (".rodata", b"poolpart", 2, 4, 0)])
+        witnesses = ((address + 4, b"part"), (address, b"pool"))
+        self.assertEqual(self.run_link([span], {"a": blob}, 4, external_data=witnesses), code)
+        for invalid in (((address, b"pool"), (address + 5, b"art")),
+                        (*witnesses, (address + 2, b"XX"))):
+            with self.assertRaisesRegex(SourceLinkError, "disagrees with linked data"):
+                self.run_link([span], {"a": blob}, 4, external_data=invalid)
+
     def test_numeric_symbol_name_cannot_bind_itself(self):
         span = self.span("a", self.base, self.base.to_bytes(4, "big"))
         name = f"D_{self.base:08X}"

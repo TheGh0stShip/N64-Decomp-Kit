@@ -114,14 +114,28 @@ def _binding_issues(unit: Unit, elf: Elf, section: Section, bases: dict[str, int
             for (kind, target), sites in sorted(errors.items())]
 
 
+def _agrees_with_external_data(start: int, data: bytes, witnesses: list[tuple[int, bytes]]) -> bool:
+    """Require complete coverage and agreement from each overlapping linked span."""
+    end = start + len(data)
+    cursor = start
+    for address, payload in witnesses:
+        left, right = max(address, start), min(address + len(payload), end)
+        if left >= right:
+            continue
+        if left > cursor or data[left - start:right - start] != payload[left - address:right - address]:
+            return False
+        cursor = max(cursor, right)
+    return cursor == end
+
+
 def link_image(start: int, size: int, spans: list[SourceSpan], cfg: Config,
                symbols: dict[str, int], external_data: tuple[tuple[int, bytes], ...] = ()) -> bytes:
     """Build an exact flat image from a complete primary span list and declared addresses.
 
     Additional initialized sections must agree with this image where they
-    overlap. An already linked image can verify bytes outside this image.
-    Every primary slot has an expected
-    digest, so object padding cannot silently stand in for missing source bytes.
+    overlap. Already linked spans of the companion image can verify bytes
+    outside this image. Every primary slot has an expected digest, so object
+    padding cannot silently stand in for missing source bytes.
     """
     missing = gaps(start, size, spans)
     if missing:
@@ -203,6 +217,7 @@ def link_image(start: int, size: int, spans: list[SourceSpan], cfg: Config,
                 raise SourceLinkError(f"{unit.name}: {error}") from error
 
     image_end = start + len(image)
+    witnesses = sorted(external_data, key=lambda span: span[0])
     for unit, section, address, data in extra:
         end = address + len(data)
         left, right = max(address, start), min(end, image_end)
@@ -213,8 +228,6 @@ def link_image(start: int, size: int, spans: list[SourceSpan], cfg: Config,
         for first, last in outside:
             if first >= last:
                 continue
-            if not any(base <= first and last <= base + len(payload)
-                       and payload[first - base:last - base] == data[first - address:last - address]
-                       for base, payload in external_data):
+            if not _agrees_with_external_data(first, data[first - address:last - address], witnesses):
                 raise SourceLinkError(disagreement)
     return bytes(image)
