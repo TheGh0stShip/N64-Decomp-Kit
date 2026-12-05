@@ -113,7 +113,8 @@ def assemble(rom: bytes, parts: list[dict]) -> tuple[bytes, list[str]]:
 
 def relink_cartridge(project_tree, init_project, build, *, rom: bytes, images: dict, linker: str = "kit",
                      assumed: str = "raw", cfg=None, rom_sha1: str | None = None, any_rom: bool = False,
-                     keep_rom: bool = False, relink_fn=rl.relink, encoders=None) -> dict:
+                     keep_rom: bool = False, require_program_rebuild: bool = False,
+                     relink_fn=rl.relink, encoders=None) -> dict:
     """``images``: image name -> ``(data, delta, is_rom)`` from the project's image registry."""
     from ..assets import codecboundary as cb
     build = Path(build)
@@ -230,7 +231,7 @@ def relink_cartridge(project_tree, init_project, build, *, rom: bytes, images: d
         "translation_units_reconstructed": "not measured (original unit boundaries are not part of this check)",
         "images": per_image,
     }
-    if keep_rom:
+    if keep_rom and (not require_program_rebuild or program_rebuilt):
         (build / "cartridge.z64").write_bytes(cartridge)
         report["rom_bytes_kept_in"] = ["cartridge.z64 (holds ROM bytes; never package it)"]
     (build / "CARTRIDGE.json").write_text(json.dumps(report, indent=1, sort_keys=True) + "\n")

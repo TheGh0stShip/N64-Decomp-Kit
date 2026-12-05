@@ -50,13 +50,13 @@ class CartridgeTest(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def run_with(self, rom: bytes, relinks: Relinks, stream_len: int):
+    def run_with(self, rom: bytes, relinks: Relinks, stream_len: int, **options):
         (self.init / "survey" / "layout.json").write_text(json.dumps({"code_segments": [
             {"name": "seg", "rom": "0x2000", "rom_end": f"0x{0x2000 + stream_len:X}", "vram": "0x80100000",
              "codec": "zlib"}]}))
         images = {"main": (rom, 0x80000400 - 0x1000, True), "seg": (SEGMENT, 0x80100000, False)}
         return cart.relink_cartridge(self.root / "tree", self.init, self.root / "build", rom=rom, images=images,
-                                     relink_fn=relinks)
+                                     relink_fn=relinks, **options)
 
     def test_identical_cartridge_with_an_exact_repack(self):
         report = self.run_with(rom_with(), Relinks(), len(STREAM))
@@ -94,6 +94,19 @@ class CartridgeTest(unittest.TestCase):
         self.assertTrue(report["rom_sha1_match"])
         self.assertFalse(report["declared_program_rebuilt"])
         self.assertIn("preserved", report["images"]["main"]["program_rebuild_blockers"][0])
+
+    def test_strict_keep_rom_writes_only_for_a_verified_program_rebuild(self):
+        rom = rom_with()
+        build = self.root / "build"
+        refused = self.run_with(rom, Relinks(raw_bytes=4), len(STREAM),
+                                keep_rom=True, require_program_rebuild=True)
+        self.assertTrue(refused["rom_sha1_match"])
+        self.assertFalse(refused["declared_program_rebuilt"])
+        self.assertFalse((build / "cartridge.z64").exists())
+        self.assertTrue((build / "CARTRIDGE.json").is_file())
+        succeeded = self.run_with(rom, Relinks(), len(STREAM), keep_rom=True, require_program_rebuild=True)
+        self.assertTrue(succeeded["declared_program_rebuilt"])
+        self.assertEqual((build / "cartridge.z64").read_bytes(), rom)
 
     def test_missing_program_segment_is_reported_even_when_the_rom_matches(self):
         self.run_with(rom_with(), Relinks(), len(STREAM))

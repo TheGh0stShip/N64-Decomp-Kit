@@ -152,14 +152,16 @@ def relink_cartridge(args):
         return _refuse("the project registers no ROM image")
     rom = reference.data if reference is not None else images[rom_spec.name][0]
     cfg = load_config(project_root, config, args.toolchain_dir)
+    require_program = getattr(args, "require_program_rebuild", False)
     try:
         digest = reference.sha1 if reference is not None else hashlib.sha1(Path(rom_spec.path).read_bytes()).hexdigest()
         report = cart.relink_cartridge(args.source, project_root, args.build, rom=rom, images=images, cfg=cfg,
                                        linker=args.linker, assumed=args.assumed, any_rom=args.any_rom,
-                                       rom_sha1=digest, keep_rom=args.keep_rom)
+                                       rom_sha1=digest, keep_rom=args.keep_rom,
+                                       require_program_rebuild=require_program)
     except rl.RelinkError as error:
         return _refuse(error)
-    if getattr(args, "require_program_rebuild", False) and not report["declared_program_rebuilt"]:
+    if require_program and not report["declared_program_rebuilt"]:
         return _refuse(f"the declared program was not completely rebuilt; see {Path(args.build) / 'CARTRIDGE.json'}")
     return report
 
