@@ -7,6 +7,8 @@
   prologue or one that falls into its neighbour.
 - Types decide instructions: read the extension and compare instructions and choose variable types from them;
   splitting `x = (a << 8) | b` into `x = a; x <<= 8; x |= b;` changes the code.
+- A loop state with a narrow signed type can change register allocation even when it only holds zero
+  and one. Test such a state independently from the loop counter and recompile the whole function.
 - A lone operand reversal in an address addition can still block a byte match. An odd-vertex lookup
   reproduced the target order when written as a 32-bit byte offset plus the base address. Verify the
   stride, alignment, and target pointer width before trying this form.
