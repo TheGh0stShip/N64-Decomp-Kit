@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from bisect import bisect_right
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -137,11 +138,37 @@ def link_image(start: int, size: int, spans: list[SourceSpan], cfg: Config,
     outside this image. Every primary slot has an expected digest, so object
     padding cannot silently stand in for missing source bytes.
     """
-    missing = gaps(start, size, spans)
-    if missing:
-        left, right = missing[0]
-        raise SourceLinkError(f"{len(missing)} uncovered ranges, first 0x{left:X}..0x{right:X}")
-    image = bytearray(size)
+    return link_windows(((start, size),), spans, cfg, symbols, external_data)[start]
+
+
+def link_windows(windows: tuple[tuple[int, int], ...], spans: list[SourceSpan], cfg: Config,
+                 symbols: dict[str, int], external_data: tuple[tuple[int, bytes], ...] = ()) -> dict[int, bytes]:
+    """Link disjoint ranges of one logical image, sharing source exports and section proofs.
+
+    Each window is an address and byte length and must have complete primary
+    ownership. A compiler-emitted section can be checked against another
+    window in this call. Bytes between windows require an external witness
+    wherever an emitted section covers them.
+    """
+    ordered = sorted(windows)
+    if not ordered:
+        raise SourceLinkError("no image windows")
+    for (start, size), (next_start, _) in zip(ordered, ordered[1:]):
+        if start + size > next_start or start == next_start:
+            raise SourceLinkError(f"overlapping image windows at 0x{next_start:X}")
+    starts = [start for start, _ in ordered]
+    owners: dict[int, list[SourceSpan]] = {start: [] for start in starts}
+    for span in spans:
+        index = bisect_right(starts, span.unit.vram) - 1
+        if index < 0:
+            raise SourceLinkError(f"{span.unit.name}: out-of-bounds span at 0x{span.unit.vram:X}")
+        owners[starts[index]].append(span)
+    for start, size in ordered:
+        missing = gaps(start, size, owners[start])
+        if missing:
+            left, right = missing[0]
+            raise SourceLinkError(f"{len(missing)} uncovered ranges, first 0x{left:X}..0x{right:X}")
+    images = {start: bytearray(size) for start, size in ordered}
     extra = []
     # Converting to a plain dict deliberately disables address-shaped inference.
     known = dict(symbols)
@@ -194,11 +221,12 @@ def link_image(start: int, size: int, spans: list[SourceSpan], cfg: Config,
                 data = data[:unit.size]
                 if hashlib.sha256(data).hexdigest() != unit.digest:
                     raise SourceLinkError(f"{primary} digest disagrees with manifest")
+                start = starts[bisect_right(starts, unit.vram) - 1]
                 offset = unit.vram - start
                 prefix = span.shared_prefix
                 if prefix:
                     extra.append((unit.name, primary, unit.vram, data[:prefix]))
-                image[offset + prefix:offset + unit.size] = data[prefix:]
+                images[start][offset + prefix:offset + unit.size] = data[prefix:]
                 for section in elf.sections:
                     if section.name == primary or not section.data:
                         continue
@@ -216,18 +244,23 @@ def link_image(start: int, size: int, spans: list[SourceSpan], cfg: Config,
             except (KeyError, ValueError) as error:
                 raise SourceLinkError(f"{unit.name}: {error}") from error
 
-    image_end = start + len(image)
     witnesses = sorted(external_data, key=lambda span: span[0])
     for unit, section, address, data in extra:
         end = address + len(data)
-        left, right = max(address, start), min(end, image_end)
         disagreement = f"{unit}: {section} disagrees with linked data at 0x{address:X}"
-        if left < right and data[left - address:right - address] != image[left - start:right - start]:
-            raise SourceLinkError(disagreement)
-        outside = ((address, min(end, start)), (max(address, image_end), end))
-        for first, last in outside:
-            if first >= last:
+        cursor = address
+        for index in range(max(0, bisect_right(starts, address) - 1), len(ordered)):
+            start, size = ordered[index]
+            if start >= end:
+                break
+            left, right = max(address, start), min(end, start + size)
+            if left >= right:
                 continue
-            if not _agrees_with_external_data(first, data[first - address:last - address], witnesses):
+            if cursor < left and not _agrees_with_external_data(cursor, data[cursor - address:left - address], witnesses):
                 raise SourceLinkError(disagreement)
-    return bytes(image)
+            if data[left - address:right - address] != images[start][left - start:right - start]:
+                raise SourceLinkError(disagreement)
+            cursor = right
+        if cursor < end and not _agrees_with_external_data(cursor, data[cursor - address:], witnesses):
+            raise SourceLinkError(disagreement)
+    return {start: bytes(image) for start, image in images.items()}

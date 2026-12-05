@@ -8,7 +8,7 @@ from n64dk.elf import Elf, R_MIPS_26, R_MIPS_32, R_MIPS_GPREL16
 from n64dk.match.manifest import Unit
 from n64dk.match.pipeline import BuildSpec
 from n64dk.match.relink import write_elf
-from n64dk.match.source_image import SourceLinkError, SourceSpan, gaps, link_image
+from n64dk.match.source_image import SourceLinkError, SourceSpan, gaps, link_image, link_windows
 from n64dk.match.symbols import SymbolMap
 from n64dk.match.toolchain import Config
 
@@ -21,13 +21,15 @@ class SourceImageTests(unittest.TestCase):
                     BuildSpec("as", [], section_bases=bases), hashlib.sha256(data).hexdigest())
         return SourceSpan(unit, section, shared_prefix)
 
-    def run_link(self, spans, objects, size, symbols=None, external_data=()):
+    def run_link(self, spans, objects, size, symbols=None, external_data=(), windows=None):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             cfg = Config(root)
             for name, blob in objects.items():
                 (root / name).write_bytes(blob)
             with patch("n64dk.match.source_image.build", side_effect=lambda path, *_: root / path):
+                if windows is not None:
+                    return link_windows(windows, spans, cfg, symbols or {}, external_data)
                 return link_image(self.base, size, spans, cfg, symbols or {}, external_data)
 
     def test_complete_image_relocates_against_peer_exports(self):
@@ -95,6 +97,39 @@ class SourceImageTests(unittest.TestCase):
                         (*witnesses, (address + 2, b"XX"))):
             with self.assertRaisesRegex(SourceLinkError, "disagrees with linked data"):
                 self.run_link([span], {"a": blob}, 4, external_data=invalid)
+
+    def test_disjoint_windows_verify_both_sections_of_one_object(self):
+        code_address = self.base + 0x1000
+        pointer = code_address.to_bytes(4, "big")
+        code = bytes.fromhex("03e00008")
+        bases = {".text": code_address, ".rodata": self.base}
+        spans = [self.span("unit", code_address, code, **bases),
+                 self.span("unit", self.base, pointer, ".rodata", **bases)]
+        obj = write_elf([(".text", code, 6, 4, 0), (".rodata", bytes(4), 2, 4, 0)],
+                        [("entry", 0, 4, ".text", 1, 2)],
+                        {".rodata": [(0, R_MIPS_32, "entry")]})
+        windows = ((code_address, 4), (self.base, 4))
+        self.assertEqual(self.run_link(spans, {"unit": obj}, 0, windows=windows),
+                         {self.base: pointer, code_address: code})
+        with self.assertRaisesRegex(SourceLinkError, "uncovered"):
+            self.run_link(spans[:1], {"unit": obj}, 0, windows=windows)
+        with self.assertRaisesRegex(SourceLinkError, "overlapping image windows"):
+            self.run_link(spans, {"unit": obj}, 0, windows=(*windows, (self.base + 2, 4)))
+
+    def test_extra_section_crossing_window_gap_requires_external_witness(self):
+        next_start = self.base + 8
+        spans = [self.span("a", self.base, b"left", **{".rodata": self.base}),
+                 self.span("b", next_start, b"rght")]
+        objects = {
+            "a": write_elf([(".text", b"left", 6, 4, 0), (".rodata", b"leftgap!rght", 2, 4, 0)]),
+            "b": write_elf([(".text", b"rght", 6, 4, 0)]),
+        }
+        windows = ((self.base, 4), (next_start, 4))
+        self.assertEqual(self.run_link(spans, objects, 0, windows=windows,
+                                       external_data=((self.base + 4, b"gap!"),)),
+                         {self.base: b"left", next_start: b"rght"})
+        with self.assertRaisesRegex(SourceLinkError, "disagrees with linked data"):
+            self.run_link(spans, objects, 0, windows=windows)
 
     def test_numeric_symbol_name_cannot_bind_itself(self):
         span = self.span("a", self.base, self.base.to_bytes(4, "big"))
