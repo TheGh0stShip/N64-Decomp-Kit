@@ -91,6 +91,11 @@
   One resident replay reproduced all 2,450 pointer sites and then matched the complete
   linked sections. A target binding can identify a callback or label without giving its bytes
   source ownership.
+- Treat 16-byte stride and a zero flag as preliminary evidence for an N64 vertex array.
+  Check whether consumers read or dispatch pointers in the same records. If a field points to a
+  counted list, compare the count with the number of elements initialized by the allocator's
+  caller. Check the record addresses and relocations against the compiled strings, child records,
+  and callbacks. Recompile the affected readers and writers with the recovered field access.
 - Give compiler-generated switch tables their own link placements and digests while retaining the
   same C owner. Rebuild both its code and data and check each physical table slot in order. Several
   slots can share a target, and comparing the set of targets alone loses the case mapping.
