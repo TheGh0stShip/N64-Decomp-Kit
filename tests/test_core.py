@@ -34,6 +34,17 @@ class MipsTests(unittest.TestCase):
         refs = mips.scan_refs(code + bytes(4), 0x80000000)
         self.assertEqual([(r.address, r.kind) for r in refs], [(0x80125714, "load")])
 
+    def test_call_keeps_delay_slot_and_callee_saved_address_references(self):
+        code = bytes.fromhex(
+            "3c028012 3c10800f 0c000040 "  # lui v0; lui s0; jal
+            "8c445714 8c435714 8e043456"  # loads through v0, v0, and s0
+        )
+        refs = mips.scan_refs(code, 0x80000000)
+        self.assertEqual(
+            [(ref.site, ref.address) for ref in refs if ref.kind == "load"],
+            [(0x8000000C, 0x80125714), (0x80000014, 0x800F3456)],
+        )
+
 
 class RomFixtureTests(unittest.TestCase):
     def test_known_roms(self):

@@ -9,6 +9,7 @@ import rabbitizer
 
 RA, SP, FP, ZERO = 31, 29, 30, 0
 JR_RA = 0x03E00008
+_CALL_CLOBBERED = frozenset((*range(1, 16), 24, 25, 28, RA))
 
 
 def reg(r) -> int:
@@ -44,13 +45,18 @@ def is_loadstore(ins) -> bool:
 def scan_refs(code: bytes, vram: int, call_targets: bool = True) -> list[Ref]:
     """Resolve lui/addiu|ori|load|store pairs and absolute jal/j targets in straight-line order.
 
-    Register state is invalidated when a register is overwritten; this deliberately
-    over-approximates across branches, which is the standard trade-off for
-    reference discovery (splat/spimdisasm use the same idea with CFG refinement).
+    Register state is invalidated on writes and for caller-saved registers after
+    a call's delay slot. This still over-approximates across branches.
     """
     hi: dict[int, tuple[int, int]] = {}
     refs: list[Ref] = []
+    after_call = None
     for ins in instructions(code, vram):
+        if ins.vram == after_call:
+            for register in _CALL_CLOBBERED:
+                hi.pop(register, None)
+        if ins.doesLink():
+            after_call = ins.vram + 8
         name = ins.getOpcodeName()
         if ins.isJumpWithAddress():
             target = ins.getInstrIndexAsVram()
