@@ -32,6 +32,11 @@
   also keep two semantically distinct paths from being merged too early. When final code is similar but
   two saved registers swap, inspect the allocation dump. Duplicated stores can still change live
   ranges and reference counts before the compiler merges the tails.
+- In a switch predicate that shares its return paths, read the branch delay slots before choosing
+  the comparison direction. An unsigned comparison after subtracting and narrowing the selection
+  can express a closed interval with one check. If the selector and input are narrow, compare
+  the C predicate against the retail instructions over the full input domain before changing
+  the source or crediting a match.
 - Display-list code matches when written with the SDK's `Gfx` type and macros as the SDK expands them, one
   block-scoped command pointer per command.
 - Before typing a global, check its type in the project's matched sources (`neighbours`): an `lh` of an s32
