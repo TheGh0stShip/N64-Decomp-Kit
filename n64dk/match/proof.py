@@ -1,6 +1,8 @@
 """Proof-grade policy kept separate from a matcher's exploratory capabilities."""
 from __future__ import annotations
 
+import re
+
 from dataclasses import dataclass
 
 from .pipeline import BuildSpec
@@ -27,6 +29,21 @@ class ProofVerdict:
     reasons: tuple[str, ...]
 
 
+def flag_escapes(flags) -> list[str]:
+    """Compiler flags that put code into the unit from outside its source: a forced include, or a
+    macro whose replacement is an assembly keyword.  The source scan cannot see either."""
+    words = flags.split() if isinstance(flags, str) else list(flags or ())
+    out = []
+    for index, word in enumerate(words):
+        if word in ("-include", "-imacros") or word.startswith(("-include=", "-imacros=")):
+            out.append(f"compiler flag {word} adds source the provenance scan does not read")
+        value = word[2:] if word.startswith("-D") and len(word) > 2 else \
+            words[index + 1] if word == "-D" and index + 1 < len(words) else ""
+        if re.search(r"\b(?:__asm__|__asm|asm)\b", value.partition("=")[2]):
+            out.append(f"compiler flag defines a macro as an assembly keyword ({value.partition('=')[0]})")
+    return out
+
+
 def evaluate(spec: BuildSpec, provenance: ProvenanceResult, exact: bool,
              ownership_verified: bool,
              emulations: dict[str, ToolchainEmulation] | None = None) -> ProofVerdict:
@@ -37,6 +54,7 @@ def evaluate(spec: BuildSpec, provenance: ProvenanceResult, exact: bool,
         reasons.append("section ownership is not verified")
     if not provenance.creditable:
         reasons.append(f"source provenance is {provenance.verdict.value}")
+    reasons += flag_escapes(spec.flags)
     if spec.pipeline == "kmc+hook":
         reasons.append("arbitrary project normalizer hooks are diagnostic-only")
     if spec.pipeline == "kmc+builtin":

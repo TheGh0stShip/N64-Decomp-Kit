@@ -16,11 +16,65 @@ class Verdict(str, Enum):
 
 
 FORBIDDEN_C = {
-    "inline-asm": re.compile(r"\b(?:__asm__|__asm|asm)\s*(?:volatile\s*)?\("),
-    "register-binding": re.compile(r"\bregister\b[^;]*\basm\s*\("),
+    # the keyword anywhere, not only before "(": ``#define A __asm__`` followed by ``A("...")``
+    # has no call-shaped use to find
+    "inline-asm": re.compile(r"\b(?:__asm__|__asm|asm)\b"),
+    "register-binding": re.compile(r"\bregister\b[^;{}]*\b(?:__asm__|__asm|asm)\b"),
+    # a jump through a pointer table with labels taken by address: a switch whose jump table is
+    # supplied from outside instead of being compiled (and compared)
+    # (a unary ``&&label`` follows an operator or an opening bracket; a logical AND follows an operand)
+    "computed-goto": re.compile(r"\bgoto\s*\*|(?:[=,({\[?:]|\breturn)\s*&&\s*[A-Za-z_]\w*"),
     "incbin": re.compile(r"\.incbin\b", re.IGNORECASE),
     "instruction-directive": re.compile(r"^\s*\.(?:word|long|byte)\b", re.MULTILINE),
 }
+
+_COMMENT_OR_LITERAL = re.compile(
+    r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'", re.DOTALL)
+
+
+def code_text(source: str) -> str:
+    """``source`` as the compiler's parser sees its tokens: line splices joined, comments and
+    string/character literals blanked.  A comment that mentions ``asm(`` is not an escape, and an
+    identifier split by a backslash-newline is still that identifier."""
+    joined = source.replace("\\\r\n", "").replace("\\\n", "")
+    # a comment becomes a space; a literal keeps its place as an operand ("" or 0), so that
+    # ``c != 'x' && ok`` does not read as ``c != && ok``
+    return _COMMENT_OR_LITERAL.sub(
+        lambda m: " " if m.group().startswith("/") else "0" if m.group().startswith("'") else '""', joined)
+
+
+_ASM_WORD = re.compile(r"[{}]|\b(?:__asm__|__asm|asm)\b")
+_ALIAS_TAIL = re.compile(r"\s*\(\s*\"\"\s*\)\s*(?=[;,=])")
+_STATEMENT_START = re.compile(r"[;{}]")
+
+
+def asm_uses(tokens: str) -> list[tuple[str, int]]:
+    """Every assembly keyword in a token view (``code_text``) as ``(kind, brace depth)``.
+
+    ``alias``: the keyword ends a declarator (``extern u8 queue[] __asm__("D_80044804");``); it
+    gives a C name to a link symbol and emits nothing.  ``code``: anything else: a statement, a
+    file-scope block, a use in a preprocessor line (``#define A __asm__``), or a keyword whose
+    declaration cannot be seen on its own statement."""
+    out, depth = [], 0
+    for found in _ASM_WORD.finditer(tokens):
+        word = found.group()
+        if word == "{":
+            depth += 1
+            continue
+        if word == "}":
+            depth = max(0, depth - 1)
+            continue
+        line_start = tokens.rfind("\n", 0, found.start()) + 1
+        kind = "code"
+        if not tokens[line_start:found.start()].lstrip().startswith("#") and _ALIAS_TAIL.match(tokens, found.end()):
+            starts = [m.end() for m in _STATEMENT_START.finditer(tokens, 0, found.start())]
+            statement = tokens[starts[-1] if starts else 0:found.start()]
+            # preprocessor lines before the declaration are not part of it
+            statement = "\n".join(line for line in statement.split("\n") if not line.lstrip().startswith("#"))
+            if re.search(r"[\w\])]\s*\Z", statement) and not re.search(r"\bregister\b", statement):
+                kind = "alias"
+        out.append((kind, depth))
+    return out
 
 
 @dataclass(frozen=True)
@@ -35,16 +89,63 @@ class ProvenanceResult:
 
 
 def scan_c(source: str) -> ProvenanceResult:
-    hits = tuple(name for name, pattern in FORBIDDEN_C.items() if pattern.search(source))
+    # ``.incbin`` and data directives only ever appear inside assembly text, i.e. inside the string
+    # of an asm statement: those two are searched in the raw source, the C-level escapes in the
+    # token view (a comment or a string that merely says "asm" is not an escape).
+    raw_only = ("incbin", "instruction-directive")
+    tokens = code_text(source)
+    # a declaration alias names a symbol and emits nothing: only other uses of the keyword count
+    code_asm = any(kind == "code" for kind, _depth in asm_uses(tokens))
+    hits = tuple(name for name, pattern in FORBIDDEN_C.items()
+                 if (code_asm if name == "inline-asm" else pattern.search(source if name in raw_only else tokens)))
     if hits:
         return ProvenanceResult(Verdict.FORBIDDEN, hits)
     return ProvenanceResult(Verdict.GENUINE_C, ("no forbidden assembly escape found",))
 
 
-def classify_source(path: str | Path, handwritten_evidence: tuple[str, ...] = ()) -> ProvenanceResult:
+_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"\n]+)"', re.MULTILINE)
+HEADER_SUFFIXES = (".h", ".hpp", ".hh", ".def")
+
+
+def scan_c_file(path: Path, include_dirs: tuple[Path, ...] = (), _seen: set | None = None) -> ProvenanceResult:
+    """``scan_c`` over ``path`` and every file it includes by a quoted name.
+
+    The escape scan reads tokens, and the tokens of a unit are not all in its own file: a source
+    that is one ``#include "body.inc"`` away from an assembly block is that assembly block.  Quoted
+    includes are resolved beside the including file, then in ``include_dirs``.  One that cannot be
+    found is no finding when it is a header by name (project include paths are not always known
+    here); any other file included as code and not found is reported, because its content decides
+    what the unit is."""
+    seen = _seen if _seen is not None else set()
+    path = Path(path)
+    key = str(path.resolve())
+    if key in seen or len(seen) > 400:
+        return ProvenanceResult(Verdict.GENUINE_C, ("no forbidden assembly escape found",))
+    seen.add(key)
+    source = path.read_text(errors="replace")
+    local = scan_c(source)
+    reasons = list(local.reasons) if local.verdict is Verdict.FORBIDDEN else []
+    spliced = source.replace("\\\r\n", "").replace("\\\n", "")
+    for name in _INCLUDE.findall(re.sub(r"/\*.*?\*/", " ", spliced, flags=re.DOTALL)):
+        found = next((base / name for base in (path.parent, *include_dirs) if (base / name).is_file()), None)
+        if found is None:
+            if not name.lower().endswith(HEADER_SUFFIXES):
+                reasons.append("unresolved-code-include")
+            continue
+        inner = scan_c_file(found, include_dirs, seen)
+        if inner.verdict is Verdict.FORBIDDEN:
+            reasons += [reason if reason.startswith(("included:", "unresolved")) else f"included:{reason}"
+                        for reason in inner.reasons]
+    if reasons:
+        return ProvenanceResult(Verdict.FORBIDDEN, tuple(dict.fromkeys(reasons)))
+    return ProvenanceResult(Verdict.GENUINE_C, ("no forbidden assembly escape found",))
+
+
+def classify_source(path: str | Path, handwritten_evidence: tuple[str, ...] = (),
+                    include_dirs: tuple[Path, ...] = ()) -> ProvenanceResult:
     path = Path(path)
     if path.suffix.lower() == ".c":
-        return scan_c(path.read_text(errors="replace"))
+        return scan_c_file(path, tuple(Path(d) for d in include_dirs))
     if path.suffix.lower() not in (".s", ".asm"):
         return ProvenanceResult(Verdict.INSUFFICIENT, ("unsupported source type",))
     if handwritten_evidence:
