@@ -1,9 +1,14 @@
 """SN/PsyQ object records: decoding, fail-closed rejection, truncation, headerless function runs
 and source names.  The fixtures are built here byte by byte (no ROM bytes)."""
+import json
 import struct
+import tempfile
 import unittest
+from argparse import Namespace
+from pathlib import Path
 
 from n64dk.analysis import devrecords
+from n64dk.commands.devrecords import dev_records_scan
 
 
 def s(text: str) -> bytes:
@@ -26,6 +31,30 @@ FUNC_END = b"\x4c" + struct.pack("<HII", 1, 8, 140)
 RELOC = b"\x0a" + bytes([82]) + struct.pack("<H", 4) + b"\x2c" + b"\x00" + struct.pack("<I", 16) + b"\x02" + struct.pack("<H", 4)
 TYPEDEF = (b"\x54" + struct.pack("<HIHHI", 0, 0, 10, 8, 24) + struct.pack("<H", 1) + struct.pack("<I", 3)
            + s("Player") + s("players"))
+
+
+class CartridgeScanTest(unittest.TestCase):
+    def test_swapped_cartridge_reports_the_same_records_and_facts(self):
+        source_name = b"src/player.c\0"
+        image = bytearray(b"\x80\x37\x12\x40" + bytes(0xFC))
+        image += obj(SECTION, FILE, EXPORT) + b"\0" + source_name
+        image.extend(bytes((-len(image)) % 4))
+        swapped = bytearray(image)
+        swapped[0::2], swapped[1::2] = image[1::2], image[0::2]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            reports = []
+            for order, data in (("z64", image), ("v64", swapped)):
+                rom, report = root / f"sample.{order}", root / "evidence.json"
+                rom.write_bytes(data)
+                dev_records_scan(Namespace(rom=rom, out=report))
+                result = json.loads(report.read_text())["images"][0]
+                self.assertEqual(result.pop("source_order"), order)
+                reports.append(result)
+            self.assertEqual(*reports)
+            self.assertEqual(reports[0]["objects"]["records"][0]["records"][0]["record"], "SECTION")
+            names = reports[0]["source_names"]
+            self.assertTrue(any(name["image"] == "rom" and name["record_sha256"] for name in names))
 
 
 class DecodeTest(unittest.TestCase):

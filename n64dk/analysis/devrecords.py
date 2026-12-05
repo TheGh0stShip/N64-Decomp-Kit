@@ -270,7 +270,8 @@ def scan_functions(data: bytes, limit: int = 2000) -> dict:
                 continue
         except RecordError:
             continue
-        found.append({"record_offset": start, "fact": "function", "name": name, "section": section, "offset": offset,
+        found.append({"record_offset": start, "record_sha256": hashlib.sha256(data[start:reader.at]).hexdigest()[:16],
+                      "fact": "function", "name": name, "section": section, "offset": offset,
                       "file": file_id, "line": line, "frame_register": frame_reg, "frame_size": frame_size,
                       "saved_registers": f"0x{mask:08X}", "direct": True, "confidence": "medium",
                       "record_kind": "FUNCTION (headerless)"})
@@ -289,7 +290,9 @@ def source_names(data: bytes) -> list[dict]:
         name = match.group(1).decode("ascii")
         if name.count(".") > 3 or name.startswith("."):
             continue
-        out.append({"offset": match.start(1), "name": name, "fact": "source-name", "direct": True,
+        out.append({"offset": match.start(1), "record_offset": match.start(1),
+                    "record_sha256": hashlib.sha256(match.group(0)).hexdigest()[:16],
+                    "name": name, "fact": "source-name", "direct": True,
                     "confidence": "low", "record_kind": "string"})
     return out
 
@@ -748,7 +751,7 @@ def render_declarations(run: dict, placed: list[dict]) -> tuple[str, dict]:
         if aggregate["fact"] in ("struct", "union") and aggregate.get("tag"):
             members = [{**m, "type": _clean_type(m["type"])} for m in aggregate["members"]]
             aggregates[f"{aggregate['fact']} {_tag(aggregate['tag'])}"] = {**aggregate, "members": members}
-    lines = ["/* declarations recorded by the original build's debug records (n64dk dev-records-place) */"]
+    lines = ["/* n64dk declarations recovered from the original build's debug records */"]
     referenced = set(aggregates)
     for text in [m["type"] for a in aggregates.values() for m in a["members"]] + \
             [_clean_type(t.get("type") or "") for t in run.get("typedefs", [])] + \

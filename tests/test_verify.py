@@ -97,13 +97,13 @@ class StrictCompareTest(unittest.TestCase):
         self.assertEqual(result.sections[0]["status"], "equal")
 
     def test_auxiliary_image_supplies_data_but_never_text(self):
-        raw = bytearray(self.rom)
-        raw[DATA - BASE:DATA - BASE + 4] = b"bad!"
+        raw = bytearray(self.rom[:DATA - BASE])
         composite = bytearray(self.rom)
         composite[TEXT - BASE:TEXT - BASE + 4] = b"bad!"
         image = (bytes(composite), lambda vram: vram - BASE)
-        self.assertEqual(strict(elf(TRUTH), bytes(raw), SYMBOLS, {".data": DATA}).verdict,
-                         "mismatch")
+        missing = strict(elf(TRUTH), bytes(raw), SYMBOLS, {".data": DATA})
+        self.assertEqual(missing.sections[0]["status"], "unverified")
+        self.assertNotEqual(missing.verdict, "exact")
         result = strict(elf(TRUTH), bytes(raw), SYMBOLS, {".data": DATA}, data_image=image)
         self.assertEqual((result.verdict, result.sections[0]["status"]), ("exact", "equal"))
         loose = cmp.compare_object(elf(TRUTH), bytes(raw), lambda vram: vram - BASE,

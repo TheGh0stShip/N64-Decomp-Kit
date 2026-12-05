@@ -21,21 +21,29 @@ def _scan_bytes(data: bytes, image: str) -> dict:
     for fact in headerless["accepted"]:
         fact["image"] = image
     names = devrecords.source_names(data)
+    for fact in names:
+        fact["image"] = image
     return {"image": image, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data),
             "objects": {"accepted": len(objects["accepted"]), "rejected": objects["rejected"][:200],
-                        "rejected_total": len(objects["rejected"])},
+                        "rejected_total": len(objects["rejected"]), "records": objects["accepted"]},
             "object_facts": facts, "headerless_functions": headerless["accepted"],
             "headerless_examined": headerless["examined"], "source_names": names}
 
 
 @command("dev-records-scan", "Scan a ROM or a project's logical images for SN/PsyQ object records, headerless function "
-                             "debug records and source-file names; write raw records and normalised facts")
+                             "debug records and source-file names; write decoded object records and normalised facts")
 def dev_records_scan(args):
     from ..analysis import devrecords
     reports = []
     if args.rom:
+        from ..rom import RomError, to_big_endian
+
         data = Path(args.rom).read_bytes()
-        reports.append(_scan_bytes(data, "rom"))
+        try:
+            data, source_order = to_big_endian(data)
+        except RomError:
+            source_order = "raw"
+        reports.append({**_scan_bytes(data, "rom"), "source_order": source_order})
     else:
         from ..match.images import load_registry
         registry = load_registry(Path(args.project))

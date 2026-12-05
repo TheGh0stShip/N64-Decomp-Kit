@@ -21,6 +21,11 @@ n64dk dev-records-scan (--project PROJECT | --rom ROM) [--image NAME]... --out e
 n64dk dev-records-decode --file FILE --at OFFSET [--length BYTES]
 ```
 
+The scanner normalizes z64, v64, and n64 byte order before reading a cartridge. It reports
+decoded object records and normalized facts in the evidence file. The single-object decoder
+reads the input file at its stored offset. Check its `accepted` field to distinguish a decoded
+object from a rejected candidate.
+
 `decompile-init` runs the scan as a survey stage: an accepted run owns its bytes in the ledger as
 `debug_records` (the lowest priority: program, audio, codec and graphics evidence win), and the
 facts go to `survey/devrecords.json`. Every fact keeps the image, the record's offset, the

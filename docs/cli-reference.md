@@ -52,7 +52,7 @@ Every command, its arguments and defaults, read from the parsers themselves. Glo
 | [`decompile-run`](#decompile-run) | Drive every configured image through boundaries, donors, resolution, strict queue and ledger |
 | [`decompile-status`](#decompile-status) | Read-only rounds table and remaining queue by primary cause of a decompile-run |
 | [`dev-records-decode`](#dev-records-decode) | Decode one SN/PsyQ object at an explicit offset of a file (fails with the reason) |
-| [`dev-records-scan`](#dev-records-scan) | Scan a ROM or a project's logical images for SN/PsyQ object records, headerless function debug records and source-file names; write raw records and normalised facts |
+| [`dev-records-scan`](#dev-records-scan) | Scan a ROM or a project's logical images for SN/PsyQ object records, headerless function debug records and source-file names; write decoded object records and normalised facts |
 | [`disasm`](#disasm) | Disassemble a VRAM range from a ROM or configured logical image |
 | [`discovery-audit`](#discovery-audit) | Check a project's function catalogues against call, pointer, prologue and datamap evidence; incomplete catalogues fail the gate (read-only) |
 | [`doctor`](#doctor) | Validate project, toolchains, host tools and optional research profiles |
@@ -1010,7 +1010,7 @@ n64dk dev-records-decode --file FILE --at AT [--length LENGTH]
 
 ## dev-records-scan
 
-Scan a ROM or a project's logical images for SN/PsyQ object records, headerless function debug records and source-file names; write raw records and normalised facts
+Scan a ROM or a project's logical images for SN/PsyQ object records, headerless function debug records and source-file names; write decoded object records and normalised facts
 
 ```text
 n64dk dev-records-scan [--project PROJECT] [--rom ROM] [--image IMAGE] --out OUT
