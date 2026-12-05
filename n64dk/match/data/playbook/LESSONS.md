@@ -83,6 +83,14 @@
 - When a compiled routine emits literal data in a different image range, verify that placement as well
   as the text. A separately owned typed data object can share string definitions with the routine's
   local array initializers and provide those bytes to a source-only link.
+- For a separately compiled pointer table, collect unresolved `R_MIPS_32` sites with
+  `binding_evidence.observe_data_pointers`. Slice each raw and composite reference at the
+  declared table address. The helper subtracts the compiler's REL or RELA addend, requires
+  agreement at each site, and rejects conflicting addresses for a symbol. Scope the recorded
+  bindings to their owning tables and rerun the source linker with all inferred lookups disabled.
+  The Madden resident replay reproduced all 2,450 pointer sites and then matched the complete
+  linked sections. A target binding can identify a callback or label without giving its bytes
+  source ownership.
 - Give compiler-generated switch tables their own link placements and digests while retaining the
   same C owner. Rebuild both its code and data and check each physical table slot in order. Several
   slots can share a target, and comparing the set of targets alone loses the case mapping.
@@ -153,3 +161,11 @@
 - To isolate an assembler difference, freeze one raw compiler `.s`, run both assembly recipes, and
   compare the instructions and relocations separately. Indexed global loads can use different scratch
   registers while keeping the same relocation sites and resolved addresses.
+
+
+When old KMC already matches the major blocks of a dispatcher, preserve the distinction
+between a scan-failure exit and a shared mode store. An explicit C label for each destination
+can keep jump threading from combining two source paths. The Madden resident command
+worker then reproduced exactly with stock flags. For the font-width routine, using a distinct
+cursor and assigning the signed halfword glyph before subtracting the ASCII base kept both
+entry and loop code exact in the two available assemblers.
