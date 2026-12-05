@@ -231,6 +231,18 @@ class CpuFixtureTest(unittest.TestCase):
 
 
 class AssemblerTest(unittest.TestCase):
+    def test_dma_overlay_table_keeps_reused_imem_placements(self):
+        first = struct.pack(">IHH", 0, 15, 0x1080)
+        second = struct.pack(">IHH", 16, 7, 0x1080)
+        self.assertEqual(rspasm.dma_overlay_table(first + second, 24), (
+            rspasm.OverlayText(0, 16, 0x1080),
+            rspasm.OverlayText(16, 8, 0x1080),
+        ))
+        with self.assertRaisesRegex(ValueError, "invalid DMA source extent"):
+            rspasm.dma_overlay_table(first + second, 23)
+        with self.assertRaisesRegex(ValueError, "destination outside IMEM"):
+            rspasm.dma_overlay_table(struct.pack(">IHH", 0, 15, 0x1FF8), 16)
+
     def test_preserves_single_lane_destination_alias_bits(self):
         for function in range(0x30, 0x37):
             for destination in (0, 7, 8, 11, 16, 31):

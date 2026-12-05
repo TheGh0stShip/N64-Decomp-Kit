@@ -37,6 +37,8 @@ No microcode bytes are held here.
 ``python -m n64dk.analysis.rspasm ROM START END [--kind text|data] [--origin N]`` prints a listing
 (assemblable as is) and a ``# {json}`` summary line; ``... census DIR... [--out F] [--listings D]``
 extracts every ``rspid`` block of each decompile-init project and round-trips it.
+``... overlays IMAGE TEXT TABLE COUNT`` reads an SGI DMA overlay table and
+round-trips each stored block at its own IMEM address.
 """
 from __future__ import annotations
 
@@ -47,6 +49,7 @@ import re
 import struct
 import sys
 from collections import Counter
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from .. import rom as rommod
@@ -54,10 +57,33 @@ from . import rspid
 
 MASK = 0xFFFFFFFF
 IMEM_SIZE = 0x1000
+IMEM_START = 0x1000
 
 
 class AsmError(ValueError):
     """A statement the assembler does not accept."""
+
+
+@dataclass(frozen=True)
+class OverlayText:
+    offset: int
+    size: int
+    imem: int
+
+
+def dma_overlay_table(table: bytes, text_size: int) -> tuple[OverlayText, ...]:
+    """Read SGI's DRAM-offset, DMA-length-minus-one, IMEM-address records."""
+    if not table or len(table) % 8:
+        raise ValueError("expected complete eight-byte RSP overlay records")
+    entries = []
+    for index, (offset, encoded_length, address) in enumerate(struct.iter_unpack(">IHH", table)):
+        size = encoded_length + 1
+        if offset % 8 or size % 8 or offset + size > text_size:
+            raise ValueError(f"overlay {index}: invalid DMA source extent")
+        if address % 8 or not IMEM_START <= address <= IMEM_START + IMEM_SIZE - size:
+            raise ValueError(f"overlay {index}: DMA destination outside IMEM")
+        entries.append(OverlayText(offset, size, address))
+    return tuple(entries)
 
 
 class _Raw(Exception):
@@ -579,6 +605,28 @@ def _int0(s: str) -> int:
 
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["overlays"]:
+        ap = argparse.ArgumentParser(prog="python -m n64dk.analysis.rspasm overlays",
+                                     description="Round-trip SGI overlay blocks at their IMEM destinations")
+        ap.add_argument("image", type=Path, help="raw, big-endian program bytes")
+        ap.add_argument("text", type=_int0, help="offset of the first stored RSP text byte")
+        ap.add_argument("table", type=_int0, help="offset of the DMA table in the same image")
+        ap.add_argument("count", type=_int0, help="number of DMA table entries")
+        args = ap.parse_args(argv[1:])
+        try:
+            image = args.image.read_bytes()
+            table_end = args.table + args.count * 8
+            if not 0 <= args.text < len(image) or not 0 <= args.table < table_end <= len(image):
+                raise ValueError("text or table placement is outside the image")
+            text = memoryview(image)[args.text:]
+            regions = dma_overlay_table(image[args.table:table_end], len(text))
+            reports = [{**asdict(region), **block_report(bytes(text[region.offset:region.offset + region.size]),
+                         "text", origin=region.imem - IMEM_START)} for region in regions]
+        except (OSError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(reports, indent=2))
+        return 0 if all(report["identical"] for report in reports) else 1
     if argv[:1] == ["census"]:
         ap = argparse.ArgumentParser(prog="python -m n64dk.analysis.rspasm census",
                                      description="Round-trip every rspid block of decompile-init projects")
