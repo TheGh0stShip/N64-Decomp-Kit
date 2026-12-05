@@ -25,6 +25,21 @@ class HintsTest(unittest.TestCase):
         self.assertEqual([r["hint"] for r in hints(report, "gcc")], ["regalloc-saved-gcc"])
         self.assertEqual([r["hint"] for r in hints(report, "ido")], ["regalloc-saved-ido"])
 
+    def test_return_mask_near_epilogue_suggests_gcc_optimization_level(self):
+        report = {"target_size": 336, "entries": [
+            entry("instruction", "", "andi $v0, $v0, 0xFFFF", 320)]}
+        rows = hints(report, "gcc")
+        self.assertEqual(rows[0]["hint"], "narrow-return-mask-gcc")
+        self.assertEqual(rows[0]["offsets"], ["0x140"])
+        self.assertTrue(all(row["hint"] != "narrow-return-mask-gcc" for row in hints(report, "ido")))
+
+    def test_reload_replacing_register_copy_surfaces_aliasing_check(self):
+        report = {"entries": [entry("instruction", "addu $a0, $v1, $zero", "lw $a0, 0x50($a1)", 192),
+                              entry("instruction", "addu $a0, $v1, $a2", "lw $a0, 0x50($a1)", 196)]}
+        rows = hints(report)
+        self.assertEqual([(row["hint"], row["offsets"]) for row in rows],
+                         [("reload-replaces-copy", ["0xC0"])])
+
 
 if __name__ == "__main__":
     unittest.main()

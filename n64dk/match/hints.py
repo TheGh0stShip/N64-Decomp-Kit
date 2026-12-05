@@ -70,6 +70,7 @@ def hints(report, family: str = "any") -> list[dict]:
     """``report`` is a ``diff.Report`` or its ``as_dict()``; ``family`` is ``ido``/``gcc``/``any``."""
     data = report if isinstance(report, dict) else report.as_dict(limit=10 ** 6)
     entries = data.get("entries", [])
+    target_size = data.get("target_size", 0)
     found: dict[str, dict] = {}
 
     def add(key, text, fam, offset, confidence=0.7):
@@ -88,6 +89,20 @@ def hints(report, family: str = "any") -> list[dict]:
         if c and r and (cm, rm) in _PAIR:
             key, text, fam = _PAIR[(cm, rm)]
             add(key, text, fam, off, 0.85)
+        if rm == "lw" and cm in ("addu", "move"):
+            registers = re.findall(r"\$\w+", c)
+            load_registers = re.findall(r"\$\w+", r)
+            if (registers and load_registers and registers[0] == load_registers[0]
+                    and registers[0] != "$zero" and len(registers) == (2 if cm == "move" else 3)
+                    and registers[1:].count("$zero") == (0 if cm == "move" else 1)):
+                add("reload-replaces-copy", "retail reloads a value the candidate already has in a register. "
+                    "Trace stores between its original read and this use, then test reading the field "
+                    "again or retaining its pointer. Check the following branch and delay slot.", "any", off, 0.8)
+        if (off is not None and 0 < target_size - off <= 32 and c != r
+                and re.match(r"^andi \$v0, \$v0, 0xFFFF\Z", r, re.IGNORECASE)):
+            add("narrow-return-mask-gcc", "retail masks the return register near the epilogue. Verify the "
+                "callee's return width at its callers. If the candidate already returns u16, try GCC's "
+                "-O level and compare the complete text and initialized sections.", "gcc", off, 0.9)
         if c and r and {cm, rm} == {"addiu", "ori"}:
             operands = _three_operands(r)
             if operands and operands[1] == "$zero":
