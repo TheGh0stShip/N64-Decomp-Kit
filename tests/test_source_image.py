@@ -69,6 +69,20 @@ class SourceImageTests(unittest.TestCase):
         with self.assertRaisesRegex(SourceLinkError, "undefined symbol"):
             self.run_link([span], {"a": blob}, 4, SymbolMap({"other": 1}))
 
+    def test_ambiguous_source_exports_report_both_addresses(self):
+        first, second = self.base + 4, self.base + 8
+        pointer = second.to_bytes(4, "big")
+        body = bytes.fromhex("03e00008")
+        spans = [self.span("caller", self.base, pointer), self.span("first", first, body),
+                 self.span("second", second, body)]
+        caller = write_elf([(".text", bytes(4), 6, 4, 0)],
+                           [("shared", 0, 0, None, 1, 2)], {".text": [(0, R_MIPS_32, "shared")]})
+        callee = write_elf([(".text", body, 6, 4, 0)], [("shared", 0, 4, ".text", 1, 2)])
+        objects = {"caller": caller, "first": callee, "second": callee}
+        with self.assertRaisesRegex(SourceLinkError, "ambiguous symbol shared.*0x80000404, 0x80000408"):
+            self.run_link(list(reversed(spans)), objects, 12)
+        self.assertEqual(self.run_link(spans, objects, 12, {"shared": second}), pointer + body + body)
+
     def test_reports_missing_bindings_across_sections_and_units(self):
         spans = [self.span("a", self.base, bytes(8), **{".rodata": self.base - 4}),
                  self.span("b", self.base + 8, bytes(4))]
