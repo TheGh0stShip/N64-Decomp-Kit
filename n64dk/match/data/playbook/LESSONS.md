@@ -25,14 +25,17 @@
   arrays, try a correctly typed pointer to the row and keep indices live across the edits that share them.
 - Compare the tails of neighboring switch cases or branches. Writing each real branch's stores in its
   own scope can let GCC merge identical tails. A local holding a branch's calculated flag value can
-  also keep two semantically distinct paths from being merged too early.
+  also keep two semantically distinct paths from being merged too early. When final code is similar but
+  two saved registers swap, inspect the allocation dump. Duplicated stores can still change live
+  ranges and reference counts before the compiler merges the tails.
 - Display-list code matches when written with the SDK's `Gfx` type and macros as the SDK expands them, one
   block-scoped command pointer per command.
 - Before typing a global, check its type in the project's matched sources (`neighbours`): an `lh` of an s32
   global means `x >> 16`.
 - Before changing local lifetimes to fix a register-only diff, check the caller and callee together. Read
   argument setup through the call's delay slot and compare it with the registers the callee reads before
-  assigning them. Restoring a missing second argument can recover the caller's register allocation.
+  assigning them. Restoring a missing argument can recover the caller's register allocation. Removing
+  an unsupported extra argument can free the call's delay slot for a scheduled store.
 - A jump table or literal in another unit's rodata needs `--section-base=.rodata:ADDR` (exact prints the base).
 - Count verified switch entries when an object's constant pool extends into adjacent data. For 23
   four-byte entries, use `--section-size=.rodata:0x5C` to check the entire table and validate the object
