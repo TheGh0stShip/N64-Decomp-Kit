@@ -47,6 +47,10 @@
   with the signedness of the retail load. Rebuild the record's peers and the consumer. The
   consumer should relocate to the record symbol plus the field offset, and the placement must
   still produce an exact source-only link.
+- Before adding a missing overlay binding from another unit, replay the donor's existing pin
+  against the same physical overlay and check that it actually emits the same relocation family.
+  Reused virtual addresses can refer to different objects in different overlays. Keep the
+  binding on the consuming unit and re-link the complete window with its checked-in inputs.
 - Before changing local lifetimes to fix a register-only diff, check the caller and callee together. Read
   argument setup through the call's delay slot and compare it with the registers the callee reads before
   assigning them. Restoring a missing argument can recover the caller's register allocation. Removing
