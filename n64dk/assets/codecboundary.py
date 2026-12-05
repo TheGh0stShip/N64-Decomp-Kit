@@ -35,7 +35,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 from typing import Callable, Iterable
 
-from . import compress
+from . import compress, lzta
 
 EXACT = "exact-repack"
 PAYLOAD_ONLY = "payload-only"
@@ -48,6 +48,8 @@ Encoders = tuple                              # ((label, payload -> stream), ...
 
 # (a) Every codec the kit decodes, and the encoder this module uses for it.
 ENCODERS = {
+    "lzta": "a private token recipe can repack an independently supplied payload; "
+            "an encoder that selects the retail tokens from the payload alone is unavailable",
     "mio0": "kit encoder (assets/compress.py: greedy parse, one-byte lazy look-ahead, farthest offset "
             "on ties, 4 KiB window, matches 3..18); reproduces streams built with that parser",
     "yay0": "kit encoder (the same parser, matches up to 273); agreement with retail Yay0 streams is "
@@ -99,6 +101,11 @@ def default_encoders(codec: str) -> Encoders:
 
 
 def default_decoder(codec: str, max_output: int = compress.DEFAULT_MAX_OUTPUT) -> Decoder | None:
+    if codec == "lzta":
+        def run_lzta(stored: bytes) -> tuple[bytes, int]:
+            decoded = lzta.decode(stored, max_output)
+            return decoded.data, decoded.consumed
+        return run_lzta
     if codec not in compress.REGISTRY:
         return None
 
