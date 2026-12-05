@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import re
 import struct
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..elf import GP_SYMBOL, R_MIPS_26, Elf
@@ -108,8 +109,9 @@ def loaded_sections(elf: Elf) -> list[str]:
 
 def strict_compare(elf: Elf, rom: bytes, vram_to_rom, text_vram: int, size: int, symbols: SymbolMap,
                    bases: dict[str, int] | None = None, section_sizes: dict[str, int] | None = None,
-                   function_starts: set[int] | None = None) -> Verdict:
-    """``bases`` holds declared section bases only; ``symbols`` declared symbols only."""
+                   function_starts: set[int] | None = None,
+                   *, data_image: tuple[bytes, Callable[[int], int]] | None = None) -> Verdict:
+    """Use declared addresses and an optional independently mapped companion for absent data."""
     declared = dict(bases or {})
     declared[".text"] = text_vram
     # Strip name-derived pseudo-symbols before *any* dependency or base analysis.
@@ -214,20 +216,20 @@ def strict_compare(elf: Elf, rom: bytes, vram_to_rom, text_vram: int, size: int,
                 result.sections.append(row)
                 continue
             owned = limits.get(name, len(data))
-            offset = vram_to_rom(base)
+            data_rom, offset = cmp.section_reference(rom, vram_to_rom, base, owned, data_image)
             row.update(base=f"0x{base:08X}", compared=owned, base_assumed=assumed)
-            if offset < 0 or offset + owned > len(rom):
+            if offset < 0 or offset + owned > len(data_rom):
                 # the image does not hold these bytes (a range found by code density ends before
                 # its data, or the section belongs to another image): nothing to compare, which
                 # proves nothing either way
-                held = max(0, min(len(rom), offset + owned) - max(0, offset))
+                held = max(0, min(len(data_rom), offset + owned) - max(0, offset))
                 row.update(status="unverified", held=held)
                 result.notes.append(f"{name}: the image holds {held} of its {owned} bytes at 0x{base:08X}; "
                                     "its content was not compared")
                 data_ok = False
                 result.sections.append(row)
                 continue
-            want = rom[offset:offset + owned]
+            want = data_rom[offset:offset + owned]
             if data[:owned] == want and any(data[owned:]):
                 # past its owned size the object still holds data, not padding: those bytes would
                 # land on another unit's (as for .text, a mismatch)

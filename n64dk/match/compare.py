@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import struct
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from .. import mips
@@ -269,11 +270,24 @@ def _first_diff(a: bytes, b: bytes) -> int | None:
     return None if len(a) == len(b) else min(len(a), len(b))
 
 
+def section_reference(rom: bytes, vram_to_rom: Callable[[int], int], address: int, size: int,
+                      data_image: tuple[bytes, Callable[[int], int]] | None) -> tuple[bytes, int]:
+    """Use a supplied companion only for sections completely outside the primary image."""
+    offset = vram_to_rom(address)
+    if data_image is not None and (offset >= len(rom) or offset + size <= 0):
+        companion, companion_offset = data_image
+        position = companion_offset(address)
+        if 0 <= position <= len(companion) - size:
+            return companion, position
+    return rom, offset
+
+
 def compare_object(elf: Elf, rom: bytes, vram_to_rom, text_vram: int, size: int | None,
             symbols: SymbolMap, bases: dict[str, int] | None = None, infer: bool = True,
             infer_externals: bool = True, rodata_search: bool = True, with_diff: bool = True,
             rom_window: tuple[int, int] | None = None, to_vram=None,
-            compare_sections: bool = True, section_sizes: dict[str, int] | None = None) -> Result:
+            compare_sections: bool = True, section_sizes: dict[str, int] | None = None,
+            *, data_image: tuple[bytes, Callable[[int], int]] | None = None) -> Result:
     """Relocate ``elf`` at ``text_vram`` and compare its ``.text`` (``size`` bytes, compiled
     tail must be zero padding) and, where a base is known, its ``.rodata``/``.data``."""
     bases = dict(bases or {})
@@ -342,8 +356,8 @@ def compare_object(elf: Elf, rom: bytes, vram_to_rom, text_vram: int, size: int 
             limit = (section_sizes or {}).get(name)
             if limit is not None:
                 data = data[:limit]
-            off = vram_to_rom(base)
-            want = rom[off:off + len(data)]
+            data_rom, off = section_reference(rom, vram_to_rom, base, len(data), data_image)
+            want = data_rom[off:off + len(data)] if off >= 0 else b""
             used = len(data)
             ok = data == want
             if not ok:  # tolerate trailing alignment padding that the retail image does not keep

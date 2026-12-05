@@ -6,6 +6,7 @@ import itertools
 import re
 import os
 import tempfile
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +27,10 @@ class Target:
     rom: bytes
     delta: int                    # vram - rom
     window: tuple[int, int]       # ROM range searched for constant pools
+    auxiliary_rom: bytes | None = None
+    auxiliary_delta: int | None = None
+    auxiliary_path: str | None = None
+    auxiliary_digest: str | None = None
 
     @classmethod
     def from_rom(cls, image: Rom, vram_delta: int | None = None) -> "Target":
@@ -38,6 +43,13 @@ class Target:
 
     def rom_to_vram(self, rom: int) -> int:
         return rom + self.delta
+
+    def data_image(self) -> tuple[bytes, Callable[[int], int]] | None:
+        """The companion selected by the caller, with its independent link mapping."""
+        if self.auxiliary_rom is None or self.auxiliary_delta is None:
+            return None
+        delta = self.auxiliary_delta
+        return self.auxiliary_rom, lambda vram: vram - delta
 
 
 @dataclass
@@ -54,6 +66,7 @@ class Outcome:
     proof: object | None = None
     defined: dict[str, int] = field(default_factory=dict)   # global symbols the object defines
     ambiguous_addresses: list[int] = field(default_factory=list)
+    data_image: dict | None = None
 
     @property
     def exact(self) -> bool:
@@ -82,6 +95,8 @@ class Outcome:
             out["exact"] = self.exact
         if self.ambiguous_addresses:
             out["ambiguous_addresses"] = [f"0x{value:08X}" for value in self.ambiguous_addresses]
+        if self.data_image is not None:
+            out["data_image"] = self.data_image
         if self.error:
             out["error"] = self.error
         return out
@@ -96,6 +111,10 @@ def match_source(source: Path, spec: BuildSpec, cfg: Config, target: Target, vra
                  function_starts: set[int] | None = None) -> Outcome:
     out = Outcome(name or str(source), vram or 0, size or 0, spec,
                   proof_required=strict_verification)
+    if target.auxiliary_rom is not None and target.auxiliary_delta is not None:
+        out.data_image = {"path": target.auxiliary_path,
+                          "sha256": target.auxiliary_digest or hashlib.sha256(target.auxiliary_rom).hexdigest(),
+                          "vram_delta": f"0x{target.auxiliary_delta:X}"}
     try:
         obj = build(source, spec, cfg, workdir, includes)
     except (BuildError, RuntimeError, OSError) as exc:
@@ -160,7 +179,8 @@ def _compare_at(out: Outcome, elf: Elf, source: Path, spec: BuildSpec, target: T
         pass
     res = cmp.compare_object(elf, target.rom, target.vram_to_rom, vram, size, syms, spec.section_bases,
                       infer=True, infer_externals=infer_externals, rom_window=target.window,
-                      to_vram=target.rom_to_vram, section_sizes=section_sizes, with_diff=with_diff)
+                      to_vram=target.rom_to_vram, section_sizes=section_sizes, with_diff=with_diff,
+                      data_image=target.data_image())
     out.result = res
     out.size = res.text.size
     out.defined = {}
@@ -179,7 +199,8 @@ def _compare_at(out: Outcome, elf: Elf, source: Path, spec: BuildSpec, target: T
     if strict_verification and size is not None:
         from .verify import strict_compare
         out.proof = strict_compare(elf, target.rom, target.vram_to_rom, vram, size, declared_syms,
-                                   spec.section_bases, section_sizes, function_starts)
+                                   spec.section_bases, section_sizes, function_starts,
+                                   data_image=target.data_image())
 
 
 def _with(syms: symmod.SymbolMap, extra: dict[str, int]) -> symmod.SymbolMap:

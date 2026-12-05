@@ -30,6 +30,9 @@
 - When a compiled routine emits literal data in a different image range, verify that placement as well
   as the text. A separately owned typed data object can share string definitions with the routine's
   local array initializers and provide those bytes to a source-only link.
+- Feed the matcher an independently mapped companion image when an overlay references a literal pool
+  stored in the resident program. Verify the text against the raw overlay and use the companion only
+  for initialized sections outside that overlay's image.
 - A file whose `try` says MATCH and whose only `exact` complaint is a symbol name is fixed by the name or a
   `--symbol` pin, not by changing the C.
 - Twins (identical code at other addresses, relocations masked): match one, then write the twin with the twin's
