@@ -27,6 +27,9 @@
 - Count verified switch entries when an object's constant pool extends into adjacent data. For 23
   four-byte entries, use `--section-size=.rodata:0x5C` to check the entire table and validate the object
   tail as padding.
+- When a compiled routine emits literal data in a different image range, verify that placement as well
+  as the text. A separately owned typed data object can share string definitions with the routine's
+  local array initializers and provide those bytes to a source-only link.
 - A file whose `try` says MATCH and whose only `exact` complaint is a symbol name is fixed by the name or a
   `--symbol` pin, not by changing the C.
 - Twins (identical code at other addresses, relocations masked): match one, then write the twin with the twin's
