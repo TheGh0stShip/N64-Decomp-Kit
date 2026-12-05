@@ -1,0 +1,70 @@
+import hashlib
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from n64dk.elf import R_MIPS_32
+from n64dk.match.manifest import Unit
+from n64dk.match.pipeline import BuildSpec
+from n64dk.match.relink import write_elf
+from n64dk.match.source_image import SourceLinkError, SourceSpan, gaps, link_image
+from n64dk.match.symbols import SymbolMap
+from n64dk.match.toolchain import Config
+
+
+class SourceImageTests(unittest.TestCase):
+    base = 0x80000400
+
+    def span(self, name, address, data, section=".text", shared_prefix=0, **bases):
+        unit = Unit(name, Path(name), address, len(data),
+                    BuildSpec("as", [], section_bases=bases), hashlib.sha256(data).hexdigest())
+        return SourceSpan(unit, section, shared_prefix)
+
+    def run_link(self, spans, objects, size, symbols=None, external_data=()):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            cfg = Config(root)
+            for name, blob in objects.items():
+                (root / name).write_bytes(blob)
+            with patch("n64dk.match.source_image.build", side_effect=lambda path, *_: root / path):
+                return link_image(self.base, size, spans, cfg, symbols or {}, external_data)
+
+    def test_complete_image_relocates_against_peer_exports(self):
+        second = self.base + 4
+        pointer = second.to_bytes(4, "big")
+        routine = bytes.fromhex("03e00008")
+        spans = [self.span("a", self.base, pointer), self.span("b", second, routine)]
+        a = write_elf([(".text", bytes(4), 6, 4, 0)],
+                      [("callee", 0, 0, None, 1, 2)], {".text": [(0, R_MIPS_32, "callee")]})
+        b = write_elf([(".text", routine, 6, 4, 0)], [("callee", 0, 4, ".text", 1, 2)])
+        self.assertEqual(self.run_link(spans, {"a": a, "b": b}, 8), pointer + routine)
+
+    def test_shared_prefix_is_checked_and_does_not_own_code(self):
+        code = b"code"
+        data = code + b"data"
+        spans = [self.span("code.o", self.base, code),
+                 self.span("data.o", self.base, data, ".rodata", shared_prefix=4)]
+        objects = {"code.o": write_elf([(".text", code, 6, 4, 0)]),
+                   "data.o": write_elf([(".rodata", data, 2, 4, 0)])}
+        self.assertEqual(gaps(self.base, 8, spans), [])
+        self.assertEqual(self.run_link(spans, objects, 8), data)
+        with self.assertRaisesRegex(SourceLinkError, "uncovered"):
+            self.run_link(spans[1:], objects, 8)
+
+    def test_extra_section_must_match_linked_image_bytes(self):
+        code = b"code"
+        address = self.base - 16
+        span = self.span("a", self.base, code, **{".rodata": address})
+        blob = write_elf([(".text", code, 6, 4, 0), (".rodata", b"pool", 2, 4, 0)])
+        self.assertEqual(self.run_link([span], {"a": blob}, 4, external_data=((address, b"pool"),)), code)
+        with self.assertRaisesRegex(SourceLinkError, "disagrees with linked data"):
+            self.run_link([span], {"a": blob}, 4, external_data=((address, b"else"),))
+
+    def test_numeric_symbol_name_cannot_bind_itself(self):
+        span = self.span("a", self.base, self.base.to_bytes(4, "big"))
+        name = f"D_{self.base:08X}"
+        blob = write_elf([(".text", bytes(4), 6, 4, 0)],
+                         [(name, 0, 0, None, 1, 0)], {".text": [(0, R_MIPS_32, name)]})
+        with self.assertRaisesRegex(SourceLinkError, "undefined symbol"):
+            self.run_link([span], {"a": blob}, 4, SymbolMap({"other": 1}))
