@@ -59,12 +59,17 @@ def _global_assignments(text: str) -> dict[int, int]:
             for m in GLOBAL_ASSIGN.finditer(tail)}
 
 
+def _function_sections(text: str) -> dict[str | None, str]:
+    headings = list(FUNCTION.finditer(text))
+    if not headings:
+        return {None: text} if text.strip() else {}
+    ends = [heading.start() for heading in headings[1:]] + [len(text)]
+    return {heading.group("name"): text[heading.end():end] for heading, end in zip(headings, ends)}
+
+
 def _global_allocations(text: str) -> list[dict]:
-    functions = list(FUNCTION.finditer(text))
-    blocks = [(match.group("name"), text[match.end():end])
-              for match, end in zip(functions, [m.start() for m in functions[1:]] + [len(text)])]
     result = []
-    for name, block in blocks or [(None, text)]:
+    for name, block in _function_sections(text).items():
         constraints: dict[int, dict[str, list[int]]] = {}
         order = GLOBAL_ORDER.search(block)
         allocation_order = list(map(int, order.group(1).split())) if order else []
@@ -88,30 +93,66 @@ def _global_allocations(text: str) -> list[dict]:
     return result
 
 
+def function_allocations(local_dump: str, global_dump: str = "") -> dict[
+        str | None, tuple[list[Pseudo], dict[int, int]]]:
+    """Keep pseudo numbers, which GCC reuses, local to each function."""
+    local_sections = _function_sections(local_dump)
+    global_sections = _function_sections(global_dump)
+    names = dict.fromkeys([*local_sections, *global_sections])
+    named = [name for name in names if name is not None]
+    if None in names and len(named) == 1:
+        name = named[0]
+        for sections in (local_sections, global_sections):
+            if None in sections:
+                sections[name] = sections.pop(None)
+        del names[None]
+    result = {}
+    for name in names:
+        local = local_sections.get(name, "")
+        assignments = {int(match.group("pseudo")): int(match.group("hard"))
+                       for match in LOCAL_ASSIGN.finditer(local)}
+        assignments.update(_global_assignments(global_sections.get(name, "")))
+        pseudos = []
+        for match in LOCAL.finditer(local):
+            number = int(match.group("pseudo"))
+            pseudos.append(Pseudo(number, int(match.group("refs")), int(match.group("span")),
+                                  int(match.group("block")), assignments.get(number),
+                                  "pointer" in match.group("tail")))
+        result[name] = (pseudos, assignments)
+    return result
+
+
 def parse(local_dump: str, global_dump: str = "") -> list[Pseudo]:
-    assignments = {int(m.group("pseudo")): int(m.group("hard"))
-                   for m in LOCAL_ASSIGN.finditer(local_dump)}
-    assignments.update(_global_assignments(global_dump))
-    pseudos = []
-    for match in LOCAL.finditer(local_dump):
-        number = int(match.group("pseudo"))
-        pseudos.append(Pseudo(number, int(match.group("refs")), int(match.group("span")),
-                              int(match.group("block")), assignments.get(number),
-                              "pointer" in match.group("tail")))
-    return pseudos
+    return [pseudo for pseudos, _ in function_allocations(local_dump, global_dump).values()
+            for pseudo in pseudos]
 
 
 def explain(local_dump: str, global_dump: str = "") -> dict:
-    pseudos = parse(local_dump, global_dump)
-    by_priority = sorted(pseudos, key=lambda item: (-item.priority, item.number))
-    ties: dict[int, list[int]] = {}
-    for item in by_priority:
-        ties.setdefault(item.priority, []).append(item.number)
+    functions = {}
+    for name, (pseudos, assignments) in function_allocations(local_dump, global_dump).items():
+        by_priority = sorted(pseudos, key=lambda item: (-item.priority, item.number))
+        ties: dict[int, list[int]] = {}
+        for item in by_priority:
+            ties.setdefault(item.priority, []).append(item.number)
+        functions[name] = {
+            "pseudos": [item.as_dict() for item in by_priority],
+            "assignments": {str(pseudo): hard for pseudo, hard in assignments.items()},
+            "priority_ties": {str(priority): numbers for priority, numbers in ties.items()
+                              if len(numbers) > 1},
+        }
+    if len(functions) == 1:
+        summary = next(iter(functions.values()))
+    else:
+        summary = {
+            "pseudos": [dict(row, function=name) for name, allocation in functions.items()
+                        for row in allocation["pseudos"]],
+            "assignments": {},
+            "priority_ties": {},
+        }
     return {
-        "pseudos": [item.as_dict() for item in by_priority],
+        **summary,
+        "functions": {name: row for name, row in functions.items() if name is not None},
         "global_allocations": _global_allocations(global_dump),
-        "priority_ties": {str(priority): numbers for priority, numbers in ties.items()
-                          if len(numbers) > 1},
         "diagnostics": [
             "priority assumes a one-word quantity because the standard dump omits qty_size",
             "pseudo numbering alone does not establish source declaration order or local quantity order",

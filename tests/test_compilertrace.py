@@ -135,6 +135,23 @@ class ParserTest(unittest.TestCase):
         alloc = ct.parse_regalloc(LREG)
         self.assertEqual(alloc["assignments"], {"77": 4, "78": 2})
 
+    def test_causal_links_scope_reused_pseudos_to_their_function(self):
+        local = (";; Function pp_add\n" + LREG
+                 + ";; Function pp_second\n" + LREG.replace("77 in 4", "77 in 6"))
+        global_dump = (GREG + "\n;; Register dispositions:\n78 in 3\n\n"
+                       + ";; Function pp_second\n;; Register dispositions:\n78 in 7\n")
+        allocation = ct.parse_regalloc(local, global_dump)
+        self.assertEqual(allocation["assignments"], {})
+        self.assertEqual(allocation["functions"]["pp_second"]["pseudos"][0]["hard_register"], 6)
+        trace = {
+            "regalloc": allocation,
+            "passes": [{"name": "rtl", "order": 0, "functions":
+                        ct.parse_rtl(RTL + RTL.replace("pp_add", "pp_second"))}],
+        }
+        links = ct.causal_links(trace)["functions"]
+        self.assertEqual(links["pp_add"]["links"][1]["assigned"], {"77": 4, "78": 3})
+        self.assertEqual(links["pp_second"]["links"][1]["assigned"], {"77": 6, "78": 7})
+
     def test_trace_modes(self):
         self.assertEqual(ct.trace_mode("kmc+atload"), "driver")
         self.assertEqual(ct.trace_mode("custom:gcc272snew -O2"), "cc1")

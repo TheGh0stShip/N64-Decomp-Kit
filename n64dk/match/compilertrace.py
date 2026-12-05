@@ -213,13 +213,7 @@ def parse_regalloc(local_dump: str, global_dump: str = "") -> dict:
     """Register allocation through the kit's existing GCC 2.7 parser (``gcc27dump``): pseudo
     priorities and the hard register each pseudo received."""
     from . import gcc27dump
-    explained = gcc27dump.explain(local_dump, global_dump)
-    assigned = {str(row["number"]): row["hard_register"] for row in explained["pseudos"]
-                if row["hard_register"] is not None}
-    assigned.update({str(pseudo): hard for pseudo, hard in gcc27dump._global_assignments(global_dump).items()})
-    return {"pseudos": explained["pseudos"], "assignments": assigned, "priority_ties": explained["priority_ties"],
-            "global_allocations": explained["global_allocations"],
-            "diagnostics": explained["diagnostics"]}
+    return gcc27dump.explain(local_dump, global_dump)
 
 
 def object_summary(elf) -> dict:
@@ -356,10 +350,10 @@ def collect(source, lane: str, flags, cfg, work, *, build=None, line_info: bool 
 # ---------------------------------------------------------------------------------------------
 # causal links
 
-def _first_pseudo(trace: dict) -> int:
+def _first_pseudo(allocation: dict) -> int:
     """The lowest pseudo register number: from the allocation dump, else 64 (MIPS hard registers
     are 0-31 integer, 32-63 float; specials follow)."""
-    pseudos = [row["number"] for row in (trace.get("regalloc") or {}).get("pseudos", [])]
+    pseudos = [row["number"] for row in allocation.get("pseudos", [])]
     return min(pseudos) if pseudos else 64
 
 
@@ -369,8 +363,8 @@ def causal_links(trace: dict) -> dict:
     instructions they became and (when the assembly maps one-to-one onto the object) the byte
     offsets; plus ``limits`` saying which links could not be made."""
     passes = sorted(trace.get("passes") or [], key=lambda item: item["order"])
-    first_pseudo = _first_pseudo(trace)
-    assignments = {int(k): v for k, v in ((trace.get("regalloc") or {}).get("assignments") or {}).items()}
+    regalloc = trace.get("regalloc") or {}
+    scoped_allocations = regalloc.get("functions") or {}
     asm = (trace.get("asm") or {}).get("functions") or {}
     objects = ((trace.get("object") or {}).get("functions")) or {}
     names = sorted({name for item in passes for name in item["functions"]} | set(asm))
@@ -378,6 +372,9 @@ def causal_links(trace: dict) -> dict:
     if not passes:
         out["limits"].append("no RTL dump: source lines cannot be followed into the compiler")
     for name in names:
+        allocation = scoped_allocations.get(name, regalloc if len(names) == 1 else {})
+        first_pseudo = _first_pseudo(allocation)
+        assignments = allocation.get("assignments") or {}
         lines: dict[int, tuple] = {}
         pseudos: dict[int, set] = {}
         hard: dict[int, list] = {}
@@ -406,7 +403,8 @@ def causal_links(trace: dict) -> dict:
             source = lines.get(uid)
             used = sorted(pseudos.get(uid, set()))
             links.append({"file": source[0] if source else None, "line": source[1] if source else None, "uid": uid,
-                          "pseudos": used, "assigned": {str(p): assignments[p] for p in used if p in assignments},
+                          "pseudos": used, "assigned": {str(p): assignments[str(p)] for p in used
+                                                       if str(p) in assignments},
                           "hard": hard.get(uid, []), "asm": [rows[i]["text"] for i in by_uid.get(uid, [])],
                           "offsets": [4 * i for i in by_uid.get(uid, [])] if one_to_one else []})
         if rows and not any(row["uid"] is not None for row in rows):
