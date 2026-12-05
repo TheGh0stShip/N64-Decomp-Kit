@@ -47,6 +47,9 @@ those). Try both lanes for every function; a unit already covered by an assembly
 - Chained stores `a = b = x` store b first. `x += y` vs `x = y + x` swaps operands. A constant assigned in one
   block and tested in another is not folded. One statement per arithmetic step (`v = f(); v -= 3; v /= 4;`)
   gives fresh pseudos; one expression lets a value die earlier and share a register.
+  A matching o32 text expander builds the byte address of a trailing pointer slot
+  as `(u32)(u16)index * 4 + (u32)result`. This preserves the narrow index and
+  the decoded operand order for the address add in two blocks.
 - Loads follow source order while stores to distinct fields reorder: permute the source order of assignments to
   move loads. A store the target keeps first in a join block was written in each branch.
 - When a function needs both an unsigned quotient and remainder, try computing the remainder as
