@@ -14,6 +14,9 @@ those). Try both lanes for every function; a unit already covered by an assembly
   `andi 0xFFFF` = u16. A callee result kept narrow (`sll/sra` right after `jal`) means the prototype returns that
   type; a parameter narrowed at one call and passed raw to another is an s32 going to an s16 prototype.
   A flag copied to another register right before `== 1` at a join is an `s16` flag.
+- Check callers for uses of the return register before tuning a callee's last instructions. A KMC
+  routine that stores a flag before returning can keep its result in `v0` and use `a0` for the
+  flag constant. The same routine declared `void` can use `v0` for that constant instead.
 - Loop forms compile differently: `for`, `while`, `do {} while`, `while (1) { if (!c) break; }`. A test at the
   bottom with a jump into it is `while`/`for`; a test copied to the top (folded entry test) is a top-tested loop.
 - An unexplained 8-byte stack frame with nothing stored comes from a top-tested `for`/`while` loop (the folded
