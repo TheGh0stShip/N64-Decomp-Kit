@@ -128,6 +128,7 @@ class BuildSpec:
     section_bases: dict[str, int] = field(default_factory=dict)
     symbols: dict[str, int] = field(default_factory=dict)
     normalizer_args: list[str] = field(default_factory=list)
+    section_sizes: dict[str, int] = field(default_factory=dict)
 
     def manifest_flags(self) -> str:
         """Flag column for a BattleTanx-style manifest row."""
@@ -135,6 +136,7 @@ class BuildSpec:
         if self.pipeline == "kmc+asn64":
             out.append("--assembler=asn64")
         out += [f"--section-base={k}:0x{v:08X}" for k, v in self.section_bases.items() if k != ".text"]
+        out += [f"--section-size={k}:0x{v:X}" for k, v in self.section_sizes.items()]
         out += [f"--symbol={k}:0x{v:08X}" for k, v in self.symbols.items()]
         out += [f"--normalizer-{a.lstrip('-')}" for a in self.normalizer_args]
         return " ".join(out + self.flags)
@@ -146,6 +148,9 @@ def split_flags(flags: list[str], pipeline: str) -> BuildSpec:
         if flag.startswith("--section-base="):
             sec, addr = flag.split("=", 1)[1].split(":", 1)
             spec.section_bases[sec] = int(addr, 0)
+        elif flag.startswith("--section-size="):
+            section, size = flag.split("=", 1)[1].split(":", 1)
+            spec.section_sizes[section] = int(size, 0)
         elif flag.startswith("--symbol="):
             name, addr = flag.split("=", 1)[1].split(":", 1)
             spec.symbols[name] = int(addr, 0)

@@ -93,7 +93,8 @@ def parse(path: Path, project: Path, rom_to_vram, pipeline: str | None = None,
             spec = split_flags(shlex.split(flag_text), "kmc" if row_pipe == "kmc" else row_pipe)
             if spec.pipeline == "kmc":
                 spec.pipeline = kmc_lane
-            units.append(Unit(src, source, rom_to_vram(start), size, spec, digest, line=lineno))
+            units.append(Unit(src, source, rom_to_vram(start), size, spec, digest,
+                              section_sizes=dict(spec.section_sizes), line=lineno))
             continue
         if not (HEX.match(cols[1]) and HEX.match(cols[2])):
             continue  # column header
@@ -107,7 +108,8 @@ def parse(path: Path, project: Path, rom_to_vram, pipeline: str | None = None,
         spec = split_flags(row_flags, pipe)
         if spec.pipeline == "kmc":
             spec.pipeline = kmc_lane
-        unit = Unit(name, source, vram, size, spec, line=lineno)
+        unit = Unit(name, source, vram, size, spec,
+                    section_sizes=dict(spec.section_sizes), line=lineno)
         if rodata_map:
             hit = rodata_map.get(name) or rodata_map.get(str(source.relative_to(project)) if source.is_relative_to(project) else "")
             if hit:
