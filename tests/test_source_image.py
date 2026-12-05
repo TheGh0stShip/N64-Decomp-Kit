@@ -61,6 +61,16 @@ class SourceImageTests(unittest.TestCase):
         with self.assertRaisesRegex(SourceLinkError, "disagrees with linked data"):
             self.run_link([span], {"a": blob}, 4, external_data=((address, b"else"),))
 
+    def test_external_data_cannot_override_bytes_owned_by_the_current_image(self):
+        code = b"code"
+        address = self.base - 4
+        span = self.span("a", self.base, code, **{".rodata": address})
+        consistent = write_elf([(".text", code, 6, 4, 0), (".rodata", b"poolcode", 2, 4, 0)])
+        inconsistent = write_elf([(".text", code, 6, 4, 0), (".rodata", b"poolfake", 2, 4, 0)])
+        self.assertEqual(self.run_link([span], {"a": consistent}, 4, external_data=((address, b"poolcode"),)), code)
+        with self.assertRaisesRegex(SourceLinkError, "disagrees with linked data"):
+            self.run_link([span], {"a": inconsistent}, 4, external_data=((address, b"poolfake"),))
+
     def test_numeric_symbol_name_cannot_bind_itself(self):
         span = self.span("a", self.base, self.base.to_bytes(4, "big"))
         name = f"D_{self.base:08X}"

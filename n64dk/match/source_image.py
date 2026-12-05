@@ -87,8 +87,9 @@ def link_image(start: int, size: int, spans: list[SourceSpan], cfg: Config,
                symbols: dict[str, int], external_data: tuple[tuple[int, bytes], ...] = ()) -> bytes:
     """Build an exact flat image from a complete primary span list and declared addresses.
 
-    Additional initialized sections must agree with an owned part of this image
-    or data from an already linked image. Every primary slot has an expected
+    Additional initialized sections must agree with this image where they
+    overlap. An already linked image can verify bytes outside this image.
+    Every primary slot has an expected
     digest, so object padding cannot silently stand in for missing source bytes.
     """
     missing = gaps(start, size, spans)
@@ -169,9 +170,16 @@ def link_image(start: int, size: int, spans: list[SourceSpan], cfg: Config,
             except (KeyError, ValueError) as error:
                 raise SourceLinkError(f"{unit.name}: {error}") from error
 
+    image_end = start + len(image)
     for unit, section, address, data in extra:
-        if not any(base <= address and address + len(data) <= base + len(payload)
-                   and payload[address - base:address - base + len(data)] == data
-                   for base, payload in [(start, image), *external_data]):
-            raise SourceLinkError(f"{unit}: {section} disagrees with linked data at 0x{address:X}")
+        end = address + len(data)
+        left, right = max(address, start), min(end, image_end)
+        disagreement = f"{unit}: {section} disagrees with linked data at 0x{address:X}"
+        if left < right and data[left - address:right - address] != image[left - start:right - start]:
+            raise SourceLinkError(disagreement)
+        if start <= address and end <= image_end:
+            continue
+        if not any(base <= address and end <= base + len(payload)
+                   and payload[address - base:end - base] == data for base, payload in external_data):
+            raise SourceLinkError(disagreement)
     return bytes(image)
