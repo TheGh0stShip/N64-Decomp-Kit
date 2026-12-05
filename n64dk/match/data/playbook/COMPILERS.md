@@ -50,6 +50,14 @@ those). Try both lanes for every function; a unit already covered by an assembly
   A matching o32 text expander builds the byte address of a trailing pointer slot
   as `(u32)(u16)index * 4 + (u32)result`. This preserves the narrow index and
   the decoded operand order for the address add in two blocks.
+- When two paths compute the same distance, test a shared inline helper on the
+  actual stored vector. In one KMC match, this preserved both planar arithmetic
+  sequences and their register assignments. Verify the loaded component offsets
+  and use unsigned arithmetic where the retail instructions wrap.
+- For a command stream with fixed and variable record formats, confirm both
+  cursor advances and the loads or stores of the optional command bytes. A
+  signed halfword local can preserve the command gate across calls even when
+  its practical values fit in one bit.
 - Loads follow source order while stores to distinct fields reorder: permute the source order of assignments to
   move loads. A store the target keeps first in a join block was written in each branch.
 - When a function needs both an unsigned quotient and remainder, try computing the remainder as
