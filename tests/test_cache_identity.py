@@ -75,8 +75,12 @@ class ToolDigestCacheTest(unittest.TestCase):
         from n64dk.match import pipeline
         tool = Path(tempfile.mkdtemp(prefix="n64dk-test-tool-")) / "cc1"
         tool.write_bytes(b"one")
+        timestamps = tool.stat()
         first = pipeline._file_digest(tool)
-        self.assertEqual(pipeline._file_digest(tool), first)          # cached
+        first_pipeline = pipeline.pipeline_code_digest((tool,))
+        self.assertEqual(pipeline._file_digest(tool), first)
         tool.write_bytes(b"two")
-        os.utime(tool, ns=(1, 1))                                      # even with an old mtime
+        os.utime(tool, ns=(timestamps.st_atime_ns, timestamps.st_mtime_ns))
+        self.assertEqual(tool.stat().st_mtime_ns, timestamps.st_mtime_ns)
         self.assertNotEqual(pipeline._file_digest(tool), first)
+        self.assertNotEqual(pipeline.pipeline_code_digest((tool,)), first_pipeline)

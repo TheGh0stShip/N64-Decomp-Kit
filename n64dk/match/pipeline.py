@@ -344,11 +344,14 @@ def _include_closure_digest(source: Path, roots: tuple[Path, ...],
 _FILE_DIGESTS: dict[str, tuple[tuple, bytes]] = {}
 
 
-def _file_digest(path: Path) -> bytes:
-    """SHA-256 of a tool file, recomputed only when its size, mtime or inode changes (every build
-    reaches here; reading a compiler's megabytes each time cost a third of the kit's own CPU)."""
+def _digest_file_signature(path: Path) -> tuple[int, ...]:
     stat = path.stat()
-    key = (stat.st_size, stat.st_mtime_ns, stat.st_ino)
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _file_digest(path: Path) -> bytes:
+    """Hash a tool again when its identity, change time, size, or modification time changes."""
+    key = _digest_file_signature(path)
     with _CACHE_LOCK:
         known = _FILE_DIGESTS.get(str(path))
     if known and known[0] == key:
@@ -366,10 +369,10 @@ def pipeline_code_digest(paths: tuple[Path, ...] | None = None) -> str:
     """SHA-256 of the build code's own sources (this module, the ASN64 converter, the normalizer),
     part of every object's identity: the same value as hashing their concatenated bytes, which
     ``build`` did on every build (about 167 KB read and hashed per build), recomputed only when a
-    file's size, mtime or inode changes (the rule ``_file_digest`` applies to tools)."""
+    file's identity, change time, size, or modification time changes."""
     files = tuple(Path(p) for p in (paths or (__file__, asn64.__file__, normalize.__file__)))
     names = tuple(str(p) for p in files)
-    signature = tuple((s.st_size, s.st_mtime_ns, s.st_ino) for s in (p.stat() for p in files))
+    signature = tuple(_digest_file_signature(path) for path in files)
     with _CACHE_LOCK:
         known = _CODE_DIGESTS.get(names)
     if known and known[0] == signature:
