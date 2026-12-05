@@ -1,5 +1,7 @@
+import struct
 import unittest
 
+from n64dk.match.diff import diff
 from n64dk.match.hints import hints
 
 
@@ -8,6 +10,23 @@ def entry(kind, compiled, retail, off=0):
 
 
 class HintsTest(unittest.TestCase):
+    def test_delay_slot_placement_uses_physical_instruction_words(self):
+        def packed(*words):
+            return struct.pack(f">{len(words)}I", *words)
+
+        branch, call, argument, nop = 0x14800002, 0x0C005C0C, 0x02A02821, 0
+        compiled = packed(branch, nop, call, argument)
+        retail = packed(branch, argument, call, nop)
+        report = diff(compiled, retail, 0x8001709C)
+        self.assertEqual(report.delay_slot_change["kind"], "between-transfers")
+        self.assertEqual(report.delay_slot_change["compiled_offset"], 12)
+        self.assertEqual(hints(report, "gcc")[0]["offsets"], ["0x4"])
+        self.assertIsNone(diff(packed(nop, nop, nop, argument), packed(nop, argument, nop, nop), 0).delay_slot_change)
+
+        report = diff(packed(call, argument, nop), packed(argument, call, nop), 0x800CEA98)
+        self.assertEqual(report.delay_slot_change["kind"], "adjacent-call")
+        self.assertEqual(hints(report, "gcc")[0]["hint"], "delay-slot-placement")
+
     def test_signedness_and_frame(self):
         rows = hints({"counts": {"instruction": 2}, "entries": [
             entry("instruction", "lh $v0, 0x4($a0)", "lhu $v0, 0x4($a0)", 8),

@@ -46,6 +46,7 @@ class Report:
     compiled_size: int = 0
     target_size: int = 0
     register_swap: dict[str, str] | None = None
+    delay_slot_change: dict[str, int | str] | None = None
 
     @property
     def counts(self) -> Counter:
@@ -68,9 +69,12 @@ class Report:
         return "; ".join(parts) + f" (score {self.score})"
 
     def as_dict(self, limit: int = 64) -> dict:
-        return {"score": self.score, "counts": dict(self.counts), "compiled_size": self.compiled_size,
+        data = {"score": self.score, "counts": dict(self.counts), "compiled_size": self.compiled_size,
                 "target_size": self.target_size, "register_swap": self.register_swap,
                 "entries": [vars(e) for e in self.entries[:limit]]}
+        if self.delay_slot_change is not None:
+            data["delay_slot_change"] = self.delay_slot_change
+        return data
 
     def lines(self, limit: int = 40) -> list[str]:
         out = []
@@ -107,6 +111,31 @@ def _classify(a: tuple, b: tuple) -> str:
     if regs_a == regs_b:
         return "branch" if a[3] else "immediate"
     return "instruction"
+
+
+def _delay_slot_change(compiled, target, left, right) -> dict[str, int | str] | None:
+    """Identify exact two-word schedule differences using the physical slots."""
+    if len(compiled) != len(target) or len(compiled) % 4:
+        return None
+    pairs = zip(struct.iter_unpack(">I", compiled), struct.iter_unpack(">I", target))
+    changes = [(i, a[0], b[0]) for i, (a, b) in enumerate(pairs) if a != b]
+    if len(changes) != 2:
+        return None
+    (first, a, b), (second, c, d) = changes
+    if a != d or b != c:
+        return None
+    if second == first + 1:
+        for i, j in ((first, second), (second, first)):
+            if left[i][0] == right[j][0] == "jal" and not left[j][3] and left[j][0] not in ("jalr", "jr"):
+                return {"kind": "adjacent-call", "compiled_offset": j * 4, "target_offset": i * 4,
+                        "instruction": left[j][1]}
+    if first <= 0 or not all(left[i - 1][3] and right[i - 1][3] for i in (first, second)):
+        return None
+    for i, j in ((first, second), (second, first)):
+        if left[j][0] == right[i][0] == "nop" and not left[i][3] and left[i][0] not in ("jalr", "jr"):
+            return {"kind": "between-transfers", "compiled_offset": i * 4, "target_offset": j * 4,
+                    "instruction": left[i][1]}
+    return None
 
 
 def diff(compiled: bytes, target: bytes, vram: int) -> Report:
@@ -150,4 +179,6 @@ def diff(compiled: bytes, target: bytes, vram: int) -> Report:
         consistent = all(len(c) == 1 for c in mapping.values()) and len(set(flat.values())) == len(flat)
         if consistent:
             rep.register_swap = flat
+    if 1 < len(rep.entries) <= 4:
+        rep.delay_slot_change = _delay_slot_change(compiled, target, a, b)
     return rep

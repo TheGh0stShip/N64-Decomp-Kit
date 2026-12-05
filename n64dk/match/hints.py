@@ -169,6 +169,15 @@ def hints(report, family: str = "any") -> list[dict]:
     extension(retail_only, "retail")
     extension(compiled_only, "candidate")
 
+    slot = data.get("delay_slot_change")
+    if slot:
+        origin = slot["compiled_offset"]
+        target = slot["target_offset"]
+        add("delay-slot-placement", f"the same instruction moves from +0x{origin:X} to +0x{target:X}. "
+            "Compare its source assignment and the call arguments through sched2 and the delayed "
+            "branch pass. Check whether a local assignment can move around the call within its original path.",
+            "gcc", target, 0.95)
+
     counts = data.get("counts", {})
     structural = sum(counts.get(k, 0) for k in ("instruction", "size", "immediate", "branch", "scheduling"))
     if counts.get("register") and not structural:

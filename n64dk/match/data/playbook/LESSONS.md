@@ -177,3 +177,11 @@ match, and KMC marked its reads `/u` (unchanging). The runtime API supplies
 writable font storage. A mutable cursor reads the same bytes and preserves
 the retail palette-store order with stock compiler flags. Compare the
 caller and storage ownership before changing the qualification.
+
+For a two-word residual, inspect the encoded words at their actual addresses
+before changing expressions. The delay-slot hint recognizes the same instruction
+moving between two existing slots or swapping with an adjacent direct call.
+Madden's resource-file loader matches after its local copy-permission assignment
+moves after the flagged archive-open call. The shared file argument then occupies
+the original branch delay slot. Confirm that the assignment is local and preserves
+the source path before trying the same change elsewhere.
