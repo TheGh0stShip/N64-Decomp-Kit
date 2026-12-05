@@ -34,6 +34,9 @@
   entries with one or two global-load instructions before the stack adjustment. A byte match beginning at the
   stack adjustment hid an uninitialized C local. Verify the full range at the dispatch target, including any
   initialized sections, before retiring the partial match.
+- For a shifted overlay, use the image mapping and reviewed catalogue to establish linked call targets.
+  Add those linked aliases to the symbol inputs and replay the same C. Keep calls outside that image
+  pending until their target overlay has independent evidence.
 - Recover archived near matches by checking whether their first difference comes from the assembler.
   Madden's literal-pair cases matched once the existing generic ASN64 recipe expanded `li.d` into two word
   loads. Record the text and literal pool proofs together.
