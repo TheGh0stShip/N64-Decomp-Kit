@@ -15,6 +15,7 @@ from n64dk.match.gcc27dump import explain as explain_gcc27
 from n64dk.match.provenance import (Verdict, classify_source, credit_bytes, scan_c)
 from n64dk.match.proof import ToolchainEmulation, evaluate as evaluate_proof
 from n64dk.match.pipeline import BuildSpec
+from n64dk.match.manifest import parse as parse_manifest
 from n64dk.match.residual import Mechanism, ResidualSignature, classify
 from n64dk.match.workbench import Workbench, WorkbenchError
 from n64dk.match.transforms import Edit, Proposal, TransformationError, default_registry
@@ -30,6 +31,17 @@ from n64dk.research import audit as audit_research
 
 
 class ProjectContractTests(unittest.TestCase):
+    def test_modern_gnu_assembler_manifest_preserves_an_empty_flag_column(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "matching_rsp_asm_units.tsv"
+            row = f"0x1000\t0x4\trspboot.s\t\t{'0' * 64}\n"
+            manifest.write_text("# gnu-as; ROM_START SIZE SOURCE FLAGS SHA256\n" + row)
+            self.assertEqual(parse_manifest(manifest, root, int)[0].spec.pipeline, "gnu-as")
+            manifest.write_text(row)
+            self.assertEqual(parse_manifest(manifest, root, int, "gnu-as")[0].spec.pipeline, "gnu-as")
+            self.assertEqual(parse_manifest(manifest, root, int)[0].spec.pipeline, "as")
+
     def test_cross_section_overlap_in_same_image_is_rejected(self):
         with self.assertRaises(ValueError):
             WorkUnit("u", Path("u.c"), (
