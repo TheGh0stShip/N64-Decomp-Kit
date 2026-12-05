@@ -101,6 +101,12 @@ exact wrapper whose C signature omitted the third argument. The wrapper also lef
 until its next call. Declaring and forwarding the argument preserved all 180 original bytes.
 Keep the verification anchored to the full units and any linked data those units reference.
 
+## Restore an SDK translation unit
+
+Use an SDK archive member's function offsets, symbol sizes, and relocations to identify which routines were compiled together. A nearby SDK revision can establish likely membership even when its code differs from the target. Recompile the target's matching C as one unit and compare its relocated text through the start of the next proven unit. Check the complete linked range in each relevant program image before assigning compiler-emitted tail bytes to the rebuilt unit. Keep the tail outside function-level C credit.
+
+When an ordinary C candidate matches control flow and calls but differs across many registers, compare the live ranges before changing the algorithm. Reusing a local for two nonoverlapping pointer lifetimes can change the compiler's register assignment. Confirm by changing that declaration and its uses independently, then rerun strict relocation-aware verification.
+
 ## Bare-ROM run
 
 A title nobody has worked on: `decompile-init` surveys the ROM and writes a project,
