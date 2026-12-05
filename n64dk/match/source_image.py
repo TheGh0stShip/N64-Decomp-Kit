@@ -187,9 +187,12 @@ def link_image(start: int, size: int, spans: list[SourceSpan], cfg: Config,
         disagreement = f"{unit}: {section} disagrees with linked data at 0x{address:X}"
         if left < right and data[left - address:right - address] != image[left - start:right - start]:
             raise SourceLinkError(disagreement)
-        if start <= address and end <= image_end:
-            continue
-        if not any(base <= address and end <= base + len(payload)
-                   and payload[address - base:end - base] == data for base, payload in external_data):
-            raise SourceLinkError(disagreement)
+        outside = ((address, min(end, start)), (max(address, image_end), end))
+        for first, last in outside:
+            if first >= last:
+                continue
+            if not any(base <= first and last <= base + len(payload)
+                       and payload[first - base:last - base] == data[first - address:last - address]
+                       for base, payload in external_data):
+                raise SourceLinkError(disagreement)
     return bytes(image)
