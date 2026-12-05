@@ -62,10 +62,13 @@ class SourceImageTests(unittest.TestCase):
         self.assertEqual(self.run_link(spans, objects, 12), b"alpha\0\0\0beta")
         with self.assertRaisesRegex(SourceLinkError, "requires an adjacent section"):
             self.run_link(spans[1:], objects, 12)
-        for invalid in ({**objects, "a": write_elf([(".rodata", b"alpha\0", 2, 1, 0)])},
-                        {**objects, "b": write_elf([(".rodata", b"beta", 2, 2, 0)])}):
-            with self.assertRaisesRegex(SourceLinkError, "compiled sections do not account"):
-                self.run_link(spans, invalid, 12)
+        with self.assertRaisesRegex(SourceLinkError, "a has a compiled size of 0x6 and a declared size of 0x5"):
+            self.run_link(spans, {**objects, "a": write_elf([(".rodata", b"alpha\0", 2, 1, 0)])}, 12)
+        with self.assertRaisesRegex(SourceLinkError, "Aligning 0x80000405 to 2 bytes places .rodata at 0x80000406"
+                                                  ".*declared start is 0x80000408"):
+            self.run_link(spans, {**objects, "b": write_elf([(".rodata", b"beta", 2, 2, 0)])}, 12)
+        with self.assertRaisesRegex(SourceLinkError, "invalid ELF alignment 3"):
+            self.run_link(spans, {**objects, "b": write_elf([(".rodata", b"beta", 2, 3, 0)])}, 12)
 
     def test_extra_section_must_match_linked_image_bytes(self):
         code = b"code"

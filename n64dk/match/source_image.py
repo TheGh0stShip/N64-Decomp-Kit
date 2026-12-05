@@ -198,16 +198,24 @@ def link_windows(windows: tuple[tuple[int, int], ...], spans: list[SourceSpan], 
                         and span.shared_prefix <= symbol.value < unit.size):
                     definitions.setdefault(symbol.name, set()).add(unit.vram + symbol.value)
         if any(span.alignment_padding for span in spans):
-            by_end = {span.unit.vram + span.unit.size: (span.unit.size, elf.section(primary).size)
+            by_end = {span.unit.vram + span.unit.size: (span.unit, elf.section(primary).size)
                       for span, elf, _, primary in objects}
             for span, elf, _, primary in objects:
                 if not span.alignment_padding:
                     continue
-                declared_size, native_size = by_end[span.owned_start]
+                predecessor, native_size = by_end[span.owned_start]
                 alignment = elf.section(primary).align
-                if (native_size != declared_size or alignment & (alignment - 1)
-                        or span.owned_start + (-span.owned_start % alignment) != span.unit.vram):
-                    raise SourceLinkError(f"{span.unit.name}: compiled sections do not account for alignment padding")
+                error = f"{span.unit.name}: compiled sections do not account for alignment padding"
+                if native_size != predecessor.size:
+                    raise SourceLinkError(f"{error}. {predecessor.name} has a compiled size of 0x{native_size:X} "
+                                          f"and a declared size of 0x{predecessor.size:X}")
+                if alignment <= 0 or alignment & (alignment - 1):
+                    raise SourceLinkError(f"{error}. {primary} has invalid ELF alignment {alignment}")
+                aligned_start = span.owned_start + (-span.owned_start % alignment)
+                if aligned_start != span.unit.vram:
+                    raise SourceLinkError(f"{error}. Aligning 0x{span.owned_start:08X} to {alignment} bytes "
+                                          f"places {primary} at 0x{aligned_start:08X}. "
+                                          f"The declared start is 0x{span.unit.vram:08X}")
             # The verified placement gaps retain the output buffer's initial zeros.
         ambiguous = {}
         for name, addresses in definitions.items():
