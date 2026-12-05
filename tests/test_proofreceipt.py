@@ -183,6 +183,19 @@ class IssueAndReplayTest(Base):
         self.assertEqual(receipt["provenance"]["verdict"], "insufficient-provenance")
         self.assertFalse(receipt["proof"]["proof_grade"])
 
+    def test_assembly_receipt_requires_independently_supplied_origin_on_replay(self):
+        source = self.world.source.with_suffix(".s")
+        source.write_text(".text\nnop\n")
+        origin = ("independently reviewed original assembly source",)
+        receipt = self.world.issue(source=source, spec=BuildSpec("gnu-as", [], {".data": DATA}),
+                                   handwritten_evidence=origin)
+        self.assertTrue(receipt["proof"]["proof_grade"])
+        for evidence in ((), ("different origin",)):
+            result = self.replay(receipt, source=source, handwritten_evidence=evidence, rebuild=False)
+            self.assertFalse(result.ok)
+            self.assertIn("handwritten assembly origin was not confirmed by the verifier", result.failures)
+        self.assertTrue(self.replay(receipt, source=source, handwritten_evidence=origin).ok)
+
     def test_static_replay_checks_digests_without_building(self):
         result = self.replay(rebuild=False)
         self.assertTrue(result.ok, result.failures)

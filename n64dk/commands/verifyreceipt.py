@@ -661,7 +661,8 @@ def verify_receipt_command(args):
     if source is None:
         return _finish(args, {"ok": False, "failures": ["no source: pass --source (or --run holding it)"]})
     image = (receipt.get("subject") or {}).get("image")
-    result = receipts.replay(receipt, contexts.get(image), source, rebuild=not args.static).as_dict()
+    result = receipts.replay(receipt, contexts.get(image), source, rebuild=not args.static,
+                             handwritten_evidence=tuple(getattr(args, "handwritten_evidence", ()))).as_dict()
     return _finish(args, result)
 
 
@@ -702,6 +703,8 @@ def _receipt_args(p):
     p.add_argument("--run", help="replay with the run's declarations (and its stored source)")
     p.add_argument("--export", help="replay with the export's declarations")
     p.add_argument("--static", action="store_true", help="check every digest without rebuilding")
+    p.add_argument("--handwritten-evidence", action="append", default=[], metavar="ORIGIN",
+                   help="independently reviewed handwritten assembly origin for this receipt (repeatable)")
 
 
 def _run_args(p):

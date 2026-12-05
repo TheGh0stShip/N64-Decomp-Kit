@@ -3278,7 +3278,7 @@ n64dk verify-export export --project PROJECT [--toolchain-dir TOOLCHAIN_DIR] [--
 Replay one proof receipt: recompute its digests, rebuild its source and verify it strictly
 
 ```text
-n64dk verify-receipt receipt [--project PROJECT] [--toolchain-dir TOOLCHAIN_DIR] [--symbols SYMBOLS] [--source SOURCE] [--run RUN] [--export EXPORT] [--static]
+n64dk verify-receipt receipt [--project PROJECT] [--toolchain-dir TOOLCHAIN_DIR] [--symbols SYMBOLS] [--source SOURCE] [--run RUN] [--export EXPORT] [--static] [--handwritten-evidence ORIGIN]
 ```
 
 | argument | value | required | default | description |
@@ -3291,6 +3291,7 @@ n64dk verify-receipt receipt [--project PROJECT] [--toolchain-dir TOOLCHAIN_DIR]
 | `--run` | `RUN` |  |  | replay with the run's declarations (and its stored source) |
 | `--export` | `EXPORT` |  |  | replay with the export's declarations |
 | `--static` |  |  |  | check every digest without rebuilding |
+| `--handwritten-evidence` | `ORIGIN` |  |  | independently reviewed handwritten assembly origin for this receipt (repeatable) |
 
 ## verify-run
 

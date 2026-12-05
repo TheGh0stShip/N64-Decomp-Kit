@@ -279,6 +279,10 @@ and target). `issue-receipts` writes them; `verify-receipt` replays one, `verify
 `verify-export` replay all; `--static` checks digests without rebuilding. `decompile-receipt
 --require` exits 4 when the run's treatment contract is not satisfied.
 
+A receipt claiming proof-grade handwritten assembly also needs the verifier to check its origin
+independently and supply the matching `--handwritten-evidence` to `verify-receipt`. Batch replay
+leaves those claims unverified until the individual origin checks are done.
+
 <!-- example: fixture=export requires=run,export,compiler id=receipts -->
 ```sh
 n64dk issue-receipts "$RUN" --export "$EXPORT"
@@ -290,9 +294,10 @@ n64dk decompile-receipt "$RUN" --out "$WORK/receipt" --require
 
 ## Project rebuild
 
-There is no single command that relinks a whole image. Rebuilding and re-verifying every matched
-function of an export is `verify-export` (above, without `--static`); a hand-maintained project's
-manifests are rebuilt and classified by `manifest-verify`:
+Use `relink-image` for one whole image or `relink-cartridge --require-program-rebuild` to relink
+the declared program images and compare the entire cartridge. Use `verify-export` to rebuild
+and reverify the export's matched functions. For a hand-maintained project, `manifest-verify`
+rebuilds and classifies the manifest units.
 
 <!-- example: fixture=project requires=project,compiler id=project-rebuild -->
 ```sh

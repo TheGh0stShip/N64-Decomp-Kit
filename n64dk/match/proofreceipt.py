@@ -1155,12 +1155,14 @@ def _relocation_problems(recorded: dict, current: dict) -> list[str]:
 
 
 def replay(receipt: dict, ctx: Context, source: Path, *, expect: dict | None = None,
-           rebuild: bool = True, in_place: bool = False) -> Replay:
+           rebuild: bool = True, in_place: bool = False,
+           handwritten_evidence: tuple[str, ...] = ()) -> Replay:
     """Check ``receipt`` against ``ctx`` and ``source``: every digest recomputed from what is on
     disk, then (``rebuild``) a fresh build with the recorded recipe and a fresh strict comparison.
     ``expect`` names what the receipt is offered as (``image``, ``name``, ``vram``, ``size``,
     ``catalogue_size``, ``recipe``, ``source_sha256``): a receipt of another function, boundary or
-    recipe is rejected.  No rebuild is attempted once an input is known to have changed."""
+    recipe is rejected. Handwritten proof requires origin evidence independently reviewed by
+    the verifier and supplied here. No rebuild is attempted once an input is known to have changed."""
     out = Replay(receipt.get("identity") if isinstance(receipt, dict) else None,
                  (receipt.get("subject") if isinstance(receipt, dict) else None) or {})
     static = check_static(receipt)
@@ -1208,7 +1210,14 @@ def replay(receipt: dict, ctx: Context, source: Path, *, expect: dict | None = N
                 staged = Path(tmp) / "src" / receipt["source"]["name"]
                 staged.parent.mkdir(parents=True)
                 staged.write_bytes(data)
-            headers, found = ctx.source_evidence(staged, spec, tuple(receipt["provenance"].get("evidence") or ()))
+            evidence = tuple(receipt["provenance"].get("evidence") or ())
+            if (receipt["proof"]["proof_grade"]
+                    and receipt["provenance"]["verdict"] == ProvenanceVerdict.HANDWRITTEN_ASM.value):
+                confirmed = evidence and tuple(handwritten_evidence) == evidence
+                evidence = tuple(handwritten_evidence)
+                out.check("handwritten_origin", [] if confirmed
+                          else ["handwritten assembly origin was not confirmed by the verifier"])
+            headers, found = ctx.source_evidence(staged, spec, evidence)
             out.check("headers", _header_problems(receipt["headers"], headers))
             out.check("provenance", [] if found.verdict.value == receipt["provenance"]["verdict"] else
                       [f"source provenance is now {found.verdict.value}, the receipt says "
