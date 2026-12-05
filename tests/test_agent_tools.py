@@ -222,6 +222,16 @@ class ToolProtocolTests(unittest.TestCase):
     def test_regdump_shows_allocation_dumps(self):
         out = tools.run_tool(self.ws(), "regdump", "main", "mix", [self.good])
         self.assertTrue(any(name.endswith(".lreg") for name in out["dumps"]), out["lines"][:5])
+        candidate = self.good.with_name("global.c")
+        candidate.write_text(PRELUDE + "extern s32 read_value(s32);\n"
+                             "s32 mix(s32 a, s32 b) { while (a > 0) b += read_value(a--); return b; }\n")
+        out = tools.run_tool(self.ws(), "regdump", "main", "mix", [candidate], dumps="g")
+        self.assertEqual(out["dumps"], ["global.c.greg"])
+        allocation, = out["register_allocation"]["global_allocations"]
+        self.assertEqual(allocation["function"], "mix")
+        self.assertTrue(allocation["allocation_order"])
+        self.assertTrue(any(row["hard_register"] is not None for row in allocation["registers"]))
+        self.assertIn("==== global allocation order for mix", out["lines"])
 
     def test_session_calls_are_logged_and_budgeted(self):
         folder = self.root / "sess"

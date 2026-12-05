@@ -828,21 +828,29 @@ def tool_regdump(ws, fn, files, opts) -> dict:
                     members = ", ".join(f"UID {slot['uid']}" + (" (copy)" if slot["copied"] else "")
                                         for slot in sequence["slots"])
                     lines.append(f"  {sequence['owner_kind']} UID {sequence['owner_uid']} holds {members}")
+    register_allocation = {}
+    local = next((t for n, t in dumps.items() if n.endswith(".lreg")), "")
+    glob = next((t for n, t in dumps.items() if n.endswith(".greg")), "")
+    if local or glob:
+        from . import gcc27dump
+        try:
+            register_allocation = gcc27dump.explain(local, glob)
+            for allocation in register_allocation["global_allocations"]:
+                order = ", ".join(map(str, allocation["allocation_order"]))
+                lines.append(f"==== global allocation order for {allocation['function']}")
+                if order:
+                    lines.append(f"  {order}")
+            if register_allocation["pseudos"]:
+                lines.append("==== local priorities (floor_log2(refs) * refs / live_length)")
+                for p in register_allocation["pseudos"][:40]:
+                    lines.append(f"  pseudo {p['number']}: refs {p['references']} span {p['live_span']} "
+                                 f"priority {p['priority']} -> hard {p['hard_register']}")
+        except Exception as error:  # noqa: BLE001
+            lines.append(f"  (register allocation unavailable: {error})")
     for name, text in dumps.items():
         lines.append(f"==== {name}")
         lines += text.splitlines()
-    if any(n.endswith(".lreg") for n in dumps):
-        from . import gcc27dump
-        local = next(t for n, t in dumps.items() if n.endswith(".lreg"))
-        glob = next((t for n, t in dumps.items() if n.endswith(".greg")), "")
-        try:
-            lines.append("==== priorities (floor_log2(refs) * refs / live_length; ties to the lower pseudo)")
-            for p in gcc27dump.parse(local, glob)[:40]:
-                lines.append(f"  pseudo {p.number}: refs {p.references} span {p.live_span} priority {p.priority} "
-                             f"-> hard {p.hard_register}")
-        except Exception as error:  # noqa: BLE001
-            lines.append(f"  (priorities unavailable: {error})")
-    return dict(lines=lines, dumps=list(dumps), delay_slots=delay_slots)
+    return dict(lines=lines, dumps=list(dumps), delay_slots=delay_slots, register_allocation=register_allocation)
 
 
 TYPEDEF = re.compile(r"typedef\s+(?:struct|union)\s*\w*\s*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}\s*(\w+)\s*;", re.S)
