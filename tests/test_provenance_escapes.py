@@ -22,6 +22,10 @@ class EscapeScanTest(unittest.TestCase):
             self.assertIn("register-binding",
                           self.forbidden(f'void f(void) {{ register int x {spelling}("$2"); x = 1; }}\n'))
 
+    def test_unbraced_control_body_is_not_a_symbol_alias(self):
+        for control in ("if (x)", "while (x)", "for (; x; x--)"):
+            self.assertIn("inline-asm", self.forbidden(f'void f(int x) {{ {control} __asm__("nop"); }}\n'))
+
     def test_a_jump_table_supplied_from_outside(self):
         source = ("extern void *D_80070C88[];\nvoid f(unsigned i) {\n"
                   "    static void *const unused[] = { &&a, &&b };\n    goto *D_80070C88[i];\na: return;\nb: return;\n}\n")
@@ -73,6 +77,22 @@ class IncludedEscapeTest(unittest.TestCase):
         self.assertEqual(len(flag_escapes("-O2 -include pins.h")), 1)
         self.assertEqual(len(flag_escapes(["-O2", "-DPIN=__asm__"])), 1)
         self.assertEqual(len(flag_escapes("-D PIN(x)=asm(x)")), 1)
+
+    def test_angle_include_uses_configured_roots_and_follows_nested_headers(self):
+        import tempfile
+        from pathlib import Path
+        from n64dk.match.provenance import classify_source
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            includes = root / "include"
+            includes.mkdir()
+            source = root / "unit.c"
+            source.write_text('#inc\\\nlude <wrapper.h>\n')
+            (root / "wrapper.h").write_text("typedef int clean;\n")
+            (includes / "wrapper.h").write_text('#include "body.inc"\n')
+            (includes / "body.inc").write_text('__asm__("nop");\n')
+            self.assertEqual(classify_source(source, include_dirs=(includes,)).reasons, ("included:inline-asm",))
 
 
 if __name__ == "__main__":

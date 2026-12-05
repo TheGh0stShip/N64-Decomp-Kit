@@ -10,6 +10,10 @@ Use this procedure for each title import and every later progress change. Preser
 
 CI checks accounting and source drift from the reviewed export. Independent ROM-backed rebuilds supply matching evidence. Use the same report for further progress updates. Preserve distinct scopes for assets, overall ROM mapping, assembly, and full relinking.
 
+Proof receipt issuance and replay scan the resolved include closure for assembly escapes. An exact
+comparison can still be recorded when an include contains assembly. The receipt withholds ordinary-C
+credit when a resolved include contains an escape or a computed include cannot be resolved.
+
 For ByteMatch, also pass `--objdiff build/report.json` and upload it from successful default-branch push workflows as `<VERSION>_report`. For an incomplete catalogue, use a version label such as `usa-catalogued` and document its scope. Check ByteMatch's versioned project JSON for ingestion at the pushed commit before adding badges. The report measures matching code and functions. Full relink and data remain unmeasured.
 
 ByteMatch displays a missing fuzzy score as zero. Set the score to the verified exact-match percentage as a lower bound, at the report, category, and unit levels. Document that partial matches are unmeasured.

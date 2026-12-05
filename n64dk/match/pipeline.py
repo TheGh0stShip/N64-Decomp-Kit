@@ -79,8 +79,42 @@ _INCLUDE_FILE_CACHE: dict[str, tuple[int, int, int, str, bytes]] = {}
 _INCLUDE_RE = re.compile(
     rb"(?m)^\s*#\s*include\s*([<\"])([^>\"\r\n]+)[>\"]")
 _COMPUTED_INCLUDE_RE = re.compile(rb"(?m)^\s*#\s*include\s+([A-Za-z_]\w*)\s*$")
+_INCLUDE_NEXT_RE = re.compile(rb"(?m)^[ \t]*#[ \t]*include_next[ \t]+([^\r\n]+)")
 _STRING_DEFINE_RE = re.compile(
     rb"(?m)^\s*#\s*define\s+([A-Za-z_]\w*)\s+([<\"])([^>\"\r\n]+)[>\"]\s*$")
+_CPP_COMMENT_OR_LITERAL = re.compile(rb'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', re.DOTALL)
+
+
+def include_directives(data: bytes, command_macros: dict[str, tuple[bytes, bytes]] | None = None):
+    """Yield (delimiter, name) for literal and resolved computed includes. Unknown macros use None."""
+    data = data.replace(b"\\\r\n", b"").replace(b"\\\n", b"")
+    data = _CPP_COMMENT_OR_LITERAL.sub(lambda m: b" " if m[0].startswith(b"/") else m[0], data)
+    macros = dict(command_macros or {})
+    macros.update({found[1].decode(errors="surrogateescape"): (found[2], found[3])
+                   for found in _STRING_DEFINE_RE.finditer(data)})
+    for found in _INCLUDE_RE.finditer(data):
+        yield found[1], found[2]
+    for found in _COMPUTED_INCLUDE_RE.finditer(data):
+        yield macros.get(found[1].decode(errors="surrogateescape"), (None, found[1]))
+    for found in _INCLUDE_NEXT_RE.finditer(data):
+        yield None, b"include_next " + found[1].strip()
+
+
+def command_include_macros(flags: list[str]) -> dict[str, tuple[bytes, bytes]]:
+    """Literal header values provided by the build's -D options."""
+    macros = {}
+    options = iter(flags)
+    for flag in options:
+        if not flag.startswith(("-D", "-U")):
+            continue
+        value = flag[2:] or next(options, "")
+        name, equals, token = value.partition("=")
+        macros.pop(name, None)
+        if flag.startswith("-D") and equals:
+            token = token.strip()
+            if len(token) >= 2 and (token[0], token[-1]) in (('"', '"'), ("<", ">")):
+                macros[name] = (token[0].encode(), token[1:-1].encode())
+    return macros
 
 
 def object_cache_stats() -> dict[str, int]:
@@ -343,7 +377,9 @@ def _cached_file(path: Path) -> tuple[str, bytes]:
 
 def _include_closure_digest(source: Path, roots: tuple[Path, ...],
                             forced: tuple[str, ...] = (),
-                            command_macros: dict[str, tuple[bytes, bytes]] | None = None) -> str:
+                            command_macros: dict[str, tuple[bytes, bytes]] | None = None,
+                            quote_roots: tuple[Path, ...] = (), search_local: bool = True,
+                            unresolved: set[bytes] | None = None) -> str:
     """Hash only recursively resolved includes, never entire include or scratch trees.
 
     The path and content of every resolved dependency are retained in the identity. Missing
@@ -355,23 +391,18 @@ def _include_closure_digest(source: Path, roots: tuple[Path, ...],
     visited: set[Path] = set()
 
     def resolve(name: str, quote: bool, parent: Path | None) -> Path | None:
-        candidates = ([parent / name] if quote and parent else []) + [root / name for root in roots]
+        bases = (*((parent,) if parent and search_local else ()), *quote_roots, *roots) if quote else roots
+        candidates = [root / name for root in bases]
         return next((item.resolve() for item in candidates if item.is_file()), None)
 
     def includes(data: bytes):
-        macros = dict(command_macros or {})
-        macros.update({found.group(1).decode(errors="surrogateescape"): (found.group(2), found.group(3))
-                  for found in _STRING_DEFINE_RE.finditer(data)}
-        )
-        for found in _INCLUDE_RE.finditer(data):
-            yield found.group(1), found.group(2)
-        for found in _COMPUTED_INCLUDE_RE.finditer(data):
-            value = macros.get(found.group(1).decode(errors="surrogateescape"))
-            if value:
-                yield value
+        for delimiter, name in include_directives(data, command_macros):
+            if delimiter is not None:
+                yield delimiter, name
             else:
-                # Unknown computed includes cannot safely share an object-cache entry.
-                digest.update(b"unresolved-computed:"); digest.update(found.group(1))
+                digest.update(b"unresolved-computed:"); digest.update(name)
+                if unresolved is not None:
+                    unresolved.add(name)
 
     def visit(path: Path) -> None:
         path = path.resolve()
@@ -499,46 +530,46 @@ def toolchain_digest(cfg: Config, pipeline: str) -> str:
     return _compiler_digest(cfg, pipeline)
 
 
+def include_search_roots(project: Path, configured, flags: list[str]) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
+    """Search explicit compiler paths before the Kit appends its configured -I paths."""
+    by_option = {name: [] for name in _PATH_OPTIONS}
+    arguments = iter(flags)
+    for arg in arguments:
+        if arg == "-I-":
+            by_option["-iquote"].extend(by_option["-I"])
+            by_option["-I"].clear()
+            continue
+        for option in by_option:
+            if arg.startswith(option):
+                value = arg[len(option):] or next(arguments, "")
+                if value:
+                    by_option[option].append((project / value).resolve())
+                break
+    by_option["-I"].extend((project / path).resolve() for path in configured or ())
+    normal = (*by_option["-I"], *by_option["-isystem"], *by_option["-idirafter"])
+    return tuple(dict.fromkeys(normal)), tuple(dict.fromkeys(by_option["-iquote"]))
+
+
 def dependency_digest(source: Path, spec: BuildSpec, cfg: Config,
-                      includes: list[Path] | None = None) -> str:
+                      includes: list[Path] | None = None, *, unresolved: set[bytes] | None = None) -> str:
     """Identity of the source's reachable include closure and include-search configuration."""
     source = Path(source).resolve(); cwd = Path(cfg.project).resolve()
-    roots = [Path(value) for value in (includes if includes is not None else cfg.include)]
-    roots = [(cwd / path).resolve() if not path.is_absolute() else path.resolve() for path in roots]
-    options = ("-I", "-isystem", "-iquote", "-idirafter")
-    forced, command_macros, index = [], {}, 0
+    roots, quote_roots = include_search_roots(cwd, includes if includes is not None else cfg.include, spec.flags)
+    forced, index = [], 0
     while index < len(spec.flags):
         flag = spec.flags[index]
-        if flag in options and index + 1 < len(spec.flags):
-            path = Path(spec.flags[index + 1]); roots.append((cwd / path).resolve() if not path.is_absolute() else path.resolve())
-            index += 2; continue
-        for option in options:
-            if flag.startswith(option) and len(flag) > len(option):
-                path = Path(flag[len(option):]); roots.append((cwd / path).resolve() if not path.is_absolute() else path.resolve())
-                break
         if flag == "-include" and index + 1 < len(spec.flags):
             forced.append(spec.flags[index + 1]); index += 1
         elif flag.startswith("-include") and len(flag) > len("-include"):
             forced.append(flag[len("-include"):])
-        define = None
-        if flag == "-D" and index + 1 < len(spec.flags):
-            define = spec.flags[index + 1]; index += 1
-        elif flag.startswith("-D") and len(flag) > 2:
-            define = flag[2:]
-        if define and "=" in define:
-            name, value = define.split("=", 1)
-            value = value.strip()
-            if len(value) >= 2 and value[0] == value[-1] == '"':
-                command_macros[name] = (b'"', value[1:-1].encode())
-            elif value.startswith("<") and value.endswith(">"):
-                command_macros[name] = (b"<", value[1:-1].encode())
         index += 1
-    roots.append(source.parent)
-    payload = {"closure": _include_closure_digest(source, tuple(roots), tuple(forced), command_macros),
-               "roots": [str(path) for path in roots], "forced": forced,
+    command_macros = command_include_macros(spec.flags)
+    payload = {"closure": _include_closure_digest(source, roots, tuple(forced), command_macros, quote_roots,
+                                                 "-I-" not in spec.flags, unresolved),
+               "roots": [str(path) for path in roots], "quote_roots": [str(path) for path in quote_roots], "forced": forced,
                "command_macros": {key: [delimiter.decode(), value.decode(errors="surrogateescape")]
                                   for key, (delimiter, value) in command_macros.items()},
-               "flags": [flag for flag in spec.flags if flag.startswith(options)]}
+               "flags": [flag for flag in spec.flags if flag.startswith(_PATH_OPTIONS)]}
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
@@ -632,10 +663,12 @@ def build(source: Path, spec: BuildSpec, cfg: Config, workdir: Path,
     if cfg.normalizer and Path(cfg.normalizer).is_file():
         normalizer_digest = _file_digest(Path(cfg.normalizer)).hex()     # = sha256(bytes).hexdigest()
     pipeline_code = pipeline_code_digest()
+    unresolved_includes: set[bytes] = set()
     identity = json.dumps({"source": hashlib.sha256(source.read_bytes()).hexdigest(),
         "pipeline": pipe, "flags": spec.flags, "normalizer": spec.normalizer_args,
         "section_bases": spec.section_bases, "defines": defines or [],
-        "includes": dependency_digest(source, spec, cfg, includes),
+        "includes": dependency_digest(source, spec.copy(flags=[*spec.flags, *(defines or [])]), cfg, includes,
+                                      unresolved=unresolved_includes),
         "compiler": _compiler_digest(cfg, pipe),
         "variant": _lane_variant(cfg, pipe),
         "normalizer_hook": normalizer_digest, "pipeline_code": pipeline_code},
@@ -644,7 +677,7 @@ def build(source: Path, spec: BuildSpec, cfg: Config, workdir: Path,
     cache = cfg.project / ".n64dk" / "object-cache" / cache_key[:2] / f"{cache_key}.o"
     # The object cache contains only ELF files. A KMC pass dump such as the one
     # requested by compiler-explain needs the compiler's intermediate files.
-    cache_object = not (pipe.startswith("kmc") and "-da" in spec.flags)
+    cache_object = not unresolved_includes and not (pipe.startswith("kmc") and "-da" in spec.flags)
     with _CACHE_LOCK:
         _REQUESTED["builds"] += 1
         _OBJECT_KEYS.add(cache_key[:16])

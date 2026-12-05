@@ -7,6 +7,10 @@ from dataclasses import dataclass
 
 from .pipeline import BuildSpec
 from .provenance import ProvenanceResult
+from .provenance import Verdict as ProvenanceVerdict
+
+
+ASSEMBLER_PIPELINES = frozenset({"as", "gnu-as", "rsp-as"})
 
 
 @dataclass(frozen=True)
@@ -65,6 +69,8 @@ def evaluate(spec: BuildSpec, provenance: ProvenanceResult, exact: bool,
         evidence = validated.get(key)
         if evidence is None or not evidence.validated:
             reasons.append(f"normalizer/emulation {key!r} lacks cross-project validation")
-    if spec.pipeline == "as" and provenance.verdict.value != "handwritten-assembly-proven":
+    if spec.pipeline in ASSEMBLER_PIPELINES and provenance.verdict is not ProvenanceVerdict.HANDWRITTEN_ASM:
         reasons.append("assembly pipeline lacks positive handwritten provenance")
+    if provenance.verdict is ProvenanceVerdict.HANDWRITTEN_ASM and spec.pipeline not in ASSEMBLER_PIPELINES:
+        reasons.append("handwritten assembly proof requires a direct assembler pipeline")
     return ProofVerdict(not reasons, tuple(reasons))

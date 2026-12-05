@@ -46,6 +46,7 @@ def code_text(source: str) -> str:
 _ASM_WORD = re.compile(r"[{}]|\b(?:__asm__|__asm|asm)\b")
 _ALIAS_TAIL = re.compile(r"\s*\(\s*\"\"\s*\)\s*(?=[;,=])")
 _STATEMENT_START = re.compile(r"[;{}]")
+_CONTROL_STATEMENT = re.compile(r"\b(?:if|else|for|while|switch|do|register)\b")
 
 
 def asm_uses(tokens: str) -> list[tuple[str, int]]:
@@ -71,7 +72,8 @@ def asm_uses(tokens: str) -> list[tuple[str, int]]:
             statement = tokens[starts[-1] if starts else 0:found.start()]
             # preprocessor lines before the declaration are not part of it
             statement = "\n".join(line for line in statement.split("\n") if not line.lstrip().startswith("#"))
-            if re.search(r"[\w\])]\s*\Z", statement) and not re.search(r"\bregister\b", statement):
+            if (re.search(r"[\w\])]\s*\Z", statement) and not _CONTROL_STATEMENT.search(statement)
+                    and statement.count("(") == statement.count(")")):
                 kind = "alias"
         out.append((kind, depth))
     return out
@@ -103,16 +105,17 @@ def scan_c(source: str) -> ProvenanceResult:
     return ProvenanceResult(Verdict.GENUINE_C, ("no forbidden assembly escape found",))
 
 
-_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"\n]+)"', re.MULTILINE)
+_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*(?:"([^"\n]+)"|<([^>\n]+)>)', re.MULTILINE)
 HEADER_SUFFIXES = (".h", ".hpp", ".hh", ".def")
+_ASSEMBLY_DEPENDENCY = re.compile(r"(?:^|[;:])[ \t]*\.(?:include|incbin)\b", re.MULTILINE | re.IGNORECASE)
 
 
 def scan_c_file(path: Path, include_dirs: tuple[Path, ...] = (), _seen: set | None = None) -> ProvenanceResult:
     """``scan_c`` over ``path`` and every file it includes by a quoted name.
 
     The escape scan reads tokens, and the tokens of a unit are not all in its own file: a source
-    that is one ``#include "body.inc"`` away from an assembly block is that assembly block.  Quoted
-    includes are resolved beside the including file, then in ``include_dirs``.  One that cannot be
+    that is one ``#include "body.inc"`` away from an assembly block is that assembly block. Quoted
+    includes also search beside the including file, and both forms search ``include_dirs``. One that cannot be
     found is no finding when it is a header by name (project include paths are not always known
     here); any other file included as code and not found is reported, because its content decides
     what the unit is."""
@@ -126,8 +129,10 @@ def scan_c_file(path: Path, include_dirs: tuple[Path, ...] = (), _seen: set | No
     local = scan_c(source)
     reasons = list(local.reasons) if local.verdict is Verdict.FORBIDDEN else []
     spliced = source.replace("\\\r\n", "").replace("\\\n", "")
-    for name in _INCLUDE.findall(re.sub(r"/\*.*?\*/", " ", spliced, flags=re.DOTALL)):
-        found = next((base / name for base in (path.parent, *include_dirs) if (base / name).is_file()), None)
+    for quoted, angled in _INCLUDE.findall(re.sub(r"/\*.*?\*/", " ", spliced, flags=re.DOTALL)):
+        name = quoted or angled
+        roots = (path.parent, *include_dirs) if quoted else include_dirs
+        found = next((base / name for base in roots if (base / name).is_file()), None)
         if found is None:
             if not name.lower().endswith(HEADER_SUFFIXES):
                 reasons.append("unresolved-code-include")
@@ -149,6 +154,11 @@ def classify_source(path: str | Path, handwritten_evidence: tuple[str, ...] = ()
     if path.suffix.lower() not in (".s", ".asm"):
         return ProvenanceResult(Verdict.INSUFFICIENT, ("unsupported source type",))
     if handwritten_evidence:
+        text = path.read_text(errors="replace")
+        if "raw words: this range does not assemble from mnemonics" in text:
+            return ProvenanceResult(Verdict.GENERATED_ASM, ("generated raw-word listing",))
+        if _ASSEMBLY_DEPENDENCY.search(code_text(text)):
+            return ProvenanceResult(Verdict.INSUFFICIENT, ("assembler dependency is outside the proof closure",))
         return ProvenanceResult(Verdict.HANDWRITTEN_ASM,
                                 ("positive handwritten provenance supplied",),
                                 handwritten_evidence)

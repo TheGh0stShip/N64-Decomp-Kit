@@ -127,6 +127,62 @@ class IssueAndReplayTest(Base):
         self.assertEqual(self.world.builder.calls, 2)              # issued once, built again on replay
         self.assertTrue(all(state == "ok" for state in result.checks.values()), result.checks)
 
+    def test_exact_text_via_an_include_cannot_earn_genuine_c_credit(self):
+        include = self.world.project / "include"
+        (include / "body.h").write_text('__asm__("nop");\n')
+        (include / "wrapper.h").write_text('#include <body.h>\n')
+        for source, flags in (
+            ('#include <wrapper.h>\n' + SOURCE, ["-O2", "-Iinclude"]),
+            ('#define BODY <body.h>\n#include BODY /* expanded here */\n' + SOURCE, ["-O2", "-Iinclude"]),
+            ('#inc\\\nlude BODY\n' + SOURCE, ["-O2", "-Iinclude", "-DBODY=<body.h>"]),
+            (SOURCE, ["-O2", "-Iinclude", "-include", "body.h"]),
+        ):
+            with self.subTest(source=source, flags=flags):
+                self.world.source.write_text(source)
+                receipt = self.world.issue(spec=self.world.spec(flags))
+                self.assertEqual(receipt["verdict"]["strict"]["verdict"], "exact")
+                self.assertEqual(receipt["provenance"]["verdict"], "forbidden-matching-escape")
+                self.assertIn("included:inline-asm", receipt["provenance"]["reasons"])
+                self.assertFalse(receipt["proof"]["proof_grade"])
+                self.assertTrue(self.replay(receipt).ok)
+
+    def test_receipt_prefers_compiler_include_path_over_after_and_configured_paths(self):
+        for dirname in ("after", "configured"):
+            directory = self.world.project / dirname
+            directory.mkdir()
+            (directory / "defs.h").write_text("extern int gValue;\n")
+        real = self.world.project / "include" / "defs.h"
+        real.write_text('__asm__("nop");\nextern int gValue;\n')
+        self.world.source.write_text(SOURCE.replace('"defs.h"', '<defs.h>'))
+        ctx = self.world.ctx(include=[self.world.project / "configured"])
+        receipt = self.world.issue(ctx=ctx, spec=self.world.spec(["-idirafter", "after", "-Iinclude"]))
+        self.assertEqual(receipt["headers"]["headers"], {"<project>/include/defs.h": pr._sha(real.read_bytes())})
+        self.assertFalse(receipt["proof"]["proof_grade"])
+
+    def test_unresolved_computed_include_blocks_c_provenance(self):
+        self.world.source.write_text('#include BUILD_HEADER\n' + SOURCE)
+        receipt = self.world.issue()
+        self.assertIn("computed:BUILD_HEADER", receipt["headers"]["missing"])
+        self.assertEqual(receipt["provenance"]["verdict"], "insufficient-provenance")
+        self.assertFalse(receipt["proof"]["proof_grade"])
+
+    def test_assembly_named_source_built_by_c_lane_cannot_earn_assembly_credit(self):
+        source = self.world.source.with_suffix(".s")
+        source.write_text(SOURCE)
+        receipt = self.world.issue(source=source, handwritten_evidence=("reviewed original assembly",))
+        self.assertTrue(receipt["claims"]["byte_identity"])
+        self.assertFalse(receipt["proof"]["proof_grade"])
+        self.assertIn("handwritten assembly proof requires a direct assembler pipeline", receipt["proof"]["reasons"])
+
+    def test_assembler_include_outside_proof_closure_blocks_assembly_credit(self):
+        source = self.world.source.with_suffix(".s")
+        source.write_text('.text\n.include "body.inc"\n')
+        receipt = self.world.issue(source=source, spec=BuildSpec("gnu-as", [], {".data": DATA}),
+                                   handwritten_evidence=("reviewed original assembly",))
+        self.assertTrue(receipt["claims"]["byte_identity"])
+        self.assertEqual(receipt["provenance"]["verdict"], "insufficient-provenance")
+        self.assertFalse(receipt["proof"]["proof_grade"])
+
     def test_static_replay_checks_digests_without_building(self):
         result = self.replay(rebuild=False)
         self.assertTrue(result.ok, result.failures)

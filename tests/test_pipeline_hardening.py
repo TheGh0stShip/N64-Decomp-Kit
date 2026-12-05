@@ -59,6 +59,44 @@ class PipelineHardeningTests(unittest.TestCase):
             header.write_text("#define V 2\n")
             self.assertNotEqual(first, include_closure_digest(source, spec, cfg))
 
+    def test_dependency_identity_tracks_the_header_the_compiler_selects(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("configured", "after", "explicit", "quoted"):
+                directory = root / name
+                directory.mkdir()
+                (directory / "v.h").write_text(f"/* {name} */\n")
+            source = root / "a.c"
+            source.write_text('#inc\\\nlude HEADER /* read the explicit header */\n')
+            cfg = Config(project=root, include=[root / "configured"])
+            spec = BuildSpec("kmc+builtin", ["-idirafter", "after", "-iquotequoted", "-Iexplicit", "-DHEADER=<v.h>"])
+            first = include_closure_digest(source, spec, cfg)
+            for name in ("configured", "after", "quoted"):
+                (root / name / "v.h").write_text("/* shadowed */\n")
+            self.assertEqual(first, include_closure_digest(source, spec, cfg))
+            (root / "explicit" / "v.h").write_text("/* changed compiler input */\n")
+            self.assertNotEqual(first, include_closure_digest(source, spec, cfg))
+
+    def test_split_include_search_and_unresolved_include_next(self):
+        from n64dk.match.pipeline import dependency_digest
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "unit.c"
+            source.write_text('#include <body.h>\n')
+            (root / "before").mkdir()
+            (root / "after").mkdir()
+            (root / "before" / "body.h").write_text("/* quote only */\n")
+            real = root / "after" / "body.h"
+            real.write_text("/* first version */\n")
+            cfg = Config(project=root)
+            spec = BuildSpec("kmc+as", ["-Ibefore", "-I-", "-Iafter"])
+            first = dependency_digest(source, spec, cfg)
+            real.write_text('#include_next <body.h>\n')
+            unresolved = set()
+            self.assertNotEqual(first, dependency_digest(source, spec, cfg, unresolved=unresolved))
+            self.assertEqual(unresolved, {b"include_next <body.h>"})
+
 
 if __name__ == "__main__":
     unittest.main()

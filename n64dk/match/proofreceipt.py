@@ -61,7 +61,7 @@ from . import verify as verifymod
 from .fingerprint import canonical_digest, sha256_file
 from .library import rom_key
 from .pipeline import BuildSpec
-from .provenance import ProvenanceResult, Verdict as ProvenanceVerdict, classify_source
+from .provenance import HEADER_SUFFIXES, ProvenanceResult, Verdict as ProvenanceVerdict, classify_source, scan_c
 from .symbols import SymbolMap
 
 SCHEMA = "n64dk-proof-receipt/1"
@@ -176,35 +176,6 @@ def portable_flags(flags: list[str], project: Path) -> list[str]:
     return out
 
 
-def include_roots(project: Path, configured, spec: BuildSpec, source: Path) -> list[Path]:
-    """The include search roots ``pipeline.build`` gives the compiler: the configured include
-    directories, the ``-I``-style flags (relative to the project) and the source's directory."""
-    project = Path(project).resolve()
-
-    def absolute(value) -> Path:
-        path = Path(value)
-        return (project / path).resolve() if not path.is_absolute() else path.resolve()
-
-    roots = [absolute(value) for value in configured or ()]
-    options = ("-I", "-isystem", "-iquote", "-idirafter")
-    index = 0
-    while index < len(spec.flags):
-        flag, value = spec.flags[index], None
-        if flag in options and index + 1 < len(spec.flags):
-            value = spec.flags[index + 1]
-            index += 1
-        else:
-            for option in options:
-                if flag.startswith(option) and len(flag) > len(option) and flag != "-I-":
-                    value = flag[len(option):]
-                    break
-        if value:
-            roots.append(absolute(value))
-        index += 1
-    roots.append(Path(source).parent.resolve())
-    return list(dict.fromkeys(root for root in roots if root.is_dir()))
-
-
 def forced_includes(spec: BuildSpec) -> list[str]:
     out = []
     for index, flag in enumerate(spec.flags):
@@ -226,8 +197,11 @@ def _portable_name(path: Path, written: str, labels: list[tuple[str, Path | None
     return f"<outside>/{written}"
 
 
-def header_closure(source: Path, roots: list[Path], forced: list[str],
-                   labels: list[tuple[str, Path | None]]) -> dict:
+def header_closure(source: Path, roots: tuple[Path, ...], forced: list[str],
+                   labels: list[tuple[str, Path | None]], included_escapes: set[str] | None = None,
+                   quote_roots: tuple[Path, ...] = (),
+                   command_macros: dict[str, tuple[bytes, bytes]] | None = None,
+                   search_local: bool = True) -> dict:
     """``{"headers": {portable name: sha256}, "missing": [...]}`` for every header the source
     reaches.  Resolution is the pipeline's (``pipeline._include_closure_digest``): a quoted name
     beside the including file first, then each root; conditional includes are kept (conservative);
@@ -238,24 +212,15 @@ def header_closure(source: Path, roots: list[Path], forced: list[str],
     visited: set[Path] = set()
 
     def resolve(name: str, quote: bool, parent: Path | None) -> Path | None:
-        candidates = ([parent / name] if quote and parent is not None else []) + [root / name for root in roots]
-        return next((item.resolve() for item in candidates if item.is_file()), None)
-
-    def includes(data: bytes):
-        macros = {found.group(1).decode(errors="surrogateescape"): (found.group(2), found.group(3))
-                  for found in pipemod._STRING_DEFINE_RE.finditer(data)}
-        for found in pipemod._INCLUDE_RE.finditer(data):
-            yield found.group(1), found.group(2)
-        for found in pipemod._COMPUTED_INCLUDE_RE.finditer(data):
-            value = macros.get(found.group(1).decode(errors="surrogateescape"))
-            if value:
-                yield value
-            else:
-                missing.add("computed:" + found.group(1).decode(errors="replace"))
+        bases = (*((parent,) if parent and search_local else ()), *quote_roots, *roots) if quote else roots
+        return next((path.resolve() for base in bases if (path := base / name).is_file()), None)
 
     def walk(data: bytes, parent: Path) -> None:
-        for delimiter, raw in includes(data):
+        for delimiter, raw in pipemod.include_directives(data, command_macros):
             name = raw.decode(errors="surrogateescape")
+            if delimiter is None:
+                missing.add("computed:" + name)
+                continue
             child = resolve(name, delimiter == b'"', parent)
             if child is None:
                 missing.add(name)
@@ -268,6 +233,10 @@ def header_closure(source: Path, roots: list[Path], forced: list[str],
         visited.add(path)
         data = path.read_bytes()
         headers[_portable_name(path, written, labels)] = _sha(data)
+        if included_escapes is not None:
+            finding = scan_c(data.decode("utf-8", errors="replace"))
+            if finding.verdict is ProvenanceVerdict.FORBIDDEN:
+                included_escapes.update(f"included:{reason}" for reason in finding.reasons)
         walk(data, path.parent)
 
     source = Path(source)
@@ -428,12 +397,29 @@ class Context:
                 "files": files}
         return self._cache["declarations"]
 
-    def headers(self, source: Path, spec: BuildSpec) -> dict:
+    def source_evidence(self, source: Path, spec: BuildSpec,
+                        handwritten_evidence: tuple[str, ...]) -> tuple[dict, ProvenanceResult]:
         configured = self.include if self.include is not None else list(getattr(self.cfg, "include", None) or [])
-        roots = include_roots(self.project, configured, spec, source)
+        roots, quote_roots = pipemod.include_search_roots(Path(self.project).resolve(), configured, spec.flags)
         tools = self.toolchain_root or getattr(self.cfg, "toolchain_root", None)
         labels = [("<source>", Path(source).parent), ("<project>", Path(self.project)), ("<toolchain>", tools)]
-        return header_closure(source, roots, forced_includes(spec), labels)
+        is_c = source.suffix.lower() == ".c"
+        included_escapes: set[str] = set()
+        headers = header_closure(source, roots, forced_includes(spec), labels,
+                                 included_escapes if is_c else None, quote_roots,
+                                 pipemod.command_include_macros(spec.flags), "-I-" not in spec.flags)
+        found = scan_c(source.read_text(errors="replace")) if is_c else classify_source(source, handwritten_evidence)
+        missing = [name for name in headers["missing"] if not name.startswith(("forced:", "computed:"))]
+        if is_c and any(not name.lower().endswith(HEADER_SUFFIXES) for name in missing):
+            included_escapes.add("unresolved-code-include")
+        if included_escapes:
+            direct = found.reasons if found.verdict is ProvenanceVerdict.FORBIDDEN else ()
+            reasons = tuple(dict.fromkeys((*direct, *sorted(included_escapes))))
+            found = ProvenanceResult(ProvenanceVerdict.FORBIDDEN, reasons)
+        elif found.verdict is ProvenanceVerdict.GENUINE_C and any(
+                name.startswith("computed:") for name in headers["missing"]):
+            found = ProvenanceResult(ProvenanceVerdict.INSUFFICIENT, ("unresolved-computed-include",))
+        return headers, found
 
 
 # ---------------------------------------------------------------------------------------------
@@ -788,8 +774,7 @@ def issue(ctx: Context, *, name: str, vram: int, size: int, source: Path, spec: 
             staged = Path(tmp) / "src" / source.name
             staged.parent.mkdir(parents=True)
             staged.write_bytes(data)
-        headers = ctx.headers(staged, spec)
-        found = classify_source(staged, tuple(handwritten_evidence))
+        headers, found = ctx.source_evidence(staged, spec, tuple(handwritten_evidence))
         elf = ctx.build(staged, spec, Path(tmp) / "build")
     from .transplant import confirm_sections
     verdict, confirmed = confirm_sections(
@@ -1223,8 +1208,8 @@ def replay(receipt: dict, ctx: Context, source: Path, *, expect: dict | None = N
                 staged = Path(tmp) / "src" / receipt["source"]["name"]
                 staged.parent.mkdir(parents=True)
                 staged.write_bytes(data)
-            out.check("headers", _header_problems(receipt["headers"], ctx.headers(staged, spec)))
-            found = classify_source(staged, tuple(receipt["provenance"].get("evidence") or ()))
+            headers, found = ctx.source_evidence(staged, spec, tuple(receipt["provenance"].get("evidence") or ()))
+            out.check("headers", _header_problems(receipt["headers"], headers))
             out.check("provenance", [] if found.verdict.value == receipt["provenance"]["verdict"] else
                       [f"source provenance is now {found.verdict.value}, the receipt says "
                        f"{receipt['provenance']['verdict']}"])
