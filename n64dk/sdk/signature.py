@@ -118,6 +118,7 @@ def signatures_from_elf(elf: Elf, obj: str = "", include_local: bool = True) -> 
     if text is None or not text.data:
         return []
     starts: dict[int, tuple[str, bool]] = {}
+    sizes: dict[int, int] = {}
     for s in elf.symbols:
         if s.section != text.index or not s.name or s.type == 3:  # skip section symbols
             continue
@@ -125,6 +126,9 @@ def signatures_from_elf(elf: Elf, obj: str = "", include_local: bool = True) -> 
             continue
         is_func = s.type == 2
         is_global = s.bind in (1, 2)
+        if is_func and s.size and s.size % 4 == 0:
+            if is_global or s.value not in sizes:
+                sizes[s.value] = s.size
         if not (is_func or is_global):
             continue
         if not is_global and not include_local:
@@ -143,6 +147,9 @@ def signatures_from_elf(elf: Elf, obj: str = "", include_local: bool = True) -> 
     out = []
     for i, start in enumerate(ordered):
         end = ordered[i + 1] if i + 1 < len(ordered) else len(words_all) * 4
+        size = sizes.get(start, 0)
+        if size and start + size <= end:
+            end = start + size
         if start % 4:
             continue
         words = _trim(words_all[start // 4: end // 4])

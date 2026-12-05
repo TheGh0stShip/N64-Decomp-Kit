@@ -2,10 +2,12 @@ import struct
 import unittest
 
 from n64dk import fixtures
+from n64dk.elf import Elf
+from n64dk.match.relink import write_elf
 from n64dk.sdk import analyse, fingerprint
 from n64dk.sdk.db import DEFAULT_PATH, Database
 from n64dk.sdk.matcher import scan
-from n64dk.sdk.signature import KEY_WORDS, KEEP_16, KEEP_26, canon_keep, digest, read_archive
+from n64dk.sdk.signature import KEY_WORDS, KEEP_16, KEEP_26, canon_keep, digest, read_archive, signatures_from_elf
 
 
 def truth_root(name):
@@ -50,6 +52,20 @@ class SignatureTests(unittest.TestCase):
             return hdr + body + (b"\n" if len(body) & 1 else b"")
         data = b"!<arch>\n" + member("/", b"\0\0\0\0") + member("a.o/", b"abc") + member("b.o/", b"defg")
         self.assertEqual(read_archive(data), [("a.o", b"abc"), ("b.o", b"defg")])
+
+    def test_function_size_excludes_native_section_tail(self):
+        code = [0x03E00008, 0x00000000]
+        tail = [0x40081000, 0xAABBCCDD]
+        text = struct.pack(">4I", *(code + tail))
+        elf = Elf(write_elf([(".text", text, 6, 16, 0)],
+                            [("legacy_alias", 0, 0, ".text", 1, 1),
+                             ("local_entry", 0, 8, ".text", 0, 2)]))
+        sig, = signatures_from_elf(elf)
+        self.assertEqual((sig.name, sig.size, sig.exact), ("legacy_alias", 8, digest(code, 8)))
+        self.assertEqual(signatures_from_elf(elf, include_local=False), [sig])
+        legacy = Elf(write_elf([(".text", text, 6, 16, 0)], [("legacy_entry", 0, 0, ".text", 1, 1)]))
+        sig, = signatures_from_elf(legacy)
+        self.assertEqual((sig.name, sig.size), ("legacy_entry", 16))
 
 
 class MatcherTests(unittest.TestCase):
