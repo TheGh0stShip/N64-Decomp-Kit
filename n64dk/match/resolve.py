@@ -673,12 +673,12 @@ def resolve(store: CaseStore, image: str, name: str, vram: int, target: bytes, e
     #     source (stage 5c).
     from . import handforms
     shapes = handforms.fixed_register_multiply_shapes(target)
-    assisted = sorted(site for sites in shapes.values() for site in sites)
-    if assisted:
-        case.stages.append({"stage": "assisted-class", "kind": "fixmul", "sites": assisted[:8],
+    multiply_sites = sorted(site for sites in shapes.values() for site in sites)
+    if multiply_sites:
+        case.stages.append({"stage": "fixed-multiply-shape", "kind": "fixmul", "sites": multiply_sites[:8],
                             "forms": {shape: {"count": len(sites), "sites": sites[:8]}
                                       for shape, sites in shapes.items()},
-                            "note": "fixed-register multiply signature merits an assembly provenance review"})
+                            "note": "compare the register and delay-slot placement with compiler output"})
     hand_causes = [c.id for c in ranked]
     hand_reserve = 0
 

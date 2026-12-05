@@ -88,7 +88,7 @@
   declared table address. The helper subtracts the compiler's REL or RELA addend, requires
   agreement at each site, and rejects conflicting addresses for a symbol. Scope the recorded
   bindings to their owning tables and rerun the source linker with all inferred lookups disabled.
-  The Madden resident replay reproduced all 2,450 pointer sites and then matched the complete
+  One resident replay reproduced all 2,450 pointer sites and then matched the complete
   linked sections. A target binding can identify a callback or label without giving its bytes
   source ownership.
 - Give compiler-generated switch tables their own link placements and digests while retaining the
@@ -165,14 +165,14 @@
 
 When old KMC already matches the major blocks of a dispatcher, preserve the distinction
 between a scan-failure exit and a shared mode store. An explicit C label for each destination
-can keep jump threading from combining two source paths. The Madden resident command
+can keep jump threading from combining two source paths. A resident command
 worker then reproduced exactly with stock flags. For the font-width routine, using a distinct
 cursor and assigning the signed halfword glyph before subtracting the ASCII base kept both
 entry and loop code exact in the two available assemblers.
 
 When a memory store moves across independent-looking loads only in KMC's
 second scheduling pass, compare the RTL memory flags. The byte cursor in
-Madden's two packed glyph-line renderers was declared const in the near
+two packed glyph-line renderers was declared const in the near
 match, and KMC marked its reads `/u` (unchanging). The runtime API supplies
 writable font storage. A mutable cursor reads the same bytes and preserves
 the retail palette-store order with stock compiler flags. Compare the
@@ -181,7 +181,7 @@ caller and storage ownership before changing the qualification.
 For a two-word residual, inspect the encoded words at their actual addresses
 before changing expressions. The delay-slot hint recognizes the same instruction
 moving between two existing slots or swapping with an adjacent direct call.
-Madden's resource-file loader matches after its local copy-permission assignment
+A resource-file loader matches after its local copy-permission assignment
 moves after the flagged archive-open call. The shared file argument then occupies
 the original branch delay slot. Confirm that the assignment is local and preserves
 the source path before trying the same change elsewhere.

@@ -26,9 +26,9 @@ picks the forms the kit's own diagnosis of a near miss justifies:
   ``sll/sra 24`` -> s8): m25 800E0F30, m22 800AC948, 800C3D68.
 * ``top-tested`` (frame size): ``do {} while`` <-> ``while () {}`` (an unexplained +8 frame).
 
-``fixmul_sites(target)`` recognises the fixed-point multiply that the project writes with an
-inline-asm macro (``mult; mfhi; mflo; sll 16; srl 16; or``): such a function is routed to the
-assisted category, never credited as plain C.
+``fixmul_sites(target)`` recognises a fixed-point multiply sequence
+(``mult; mfhi; mflo; sll 16; srl 16; or``) for comparison with compiler output.
+Source and build evidence determine eligibility for plain C credit.
 
 All forms are textual over the function body and its file-scope extern declarations; each is
 built and strictly verified like any other candidate, so a form that changes meaning cannot be

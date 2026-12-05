@@ -39,7 +39,7 @@ those). Try both lanes for every function; a unit already covered by an assembly
 - Pointer walks vs indexing: a strength-reduced induction pointer comes from `a[i]` indexing; `p++` keeps a
   different base. 2D indexing `D[i][j]` vs a pointer walk decides whether constants are hoisted.
 - A mask after an unsigned byte or halfword load can come from ordinary type
-  conversions at `-O2`. In Madden 64's packed-record reader, making the
+  conversions at `-O2`. In a packed-record reader, making the
   back-reference count a word and explicitly converting the token to `u8`
   reproduced the mask. Giving the independent table offset its own local
   recovered the original temporary register. Compare `.lreg` and the
@@ -50,7 +50,7 @@ those). Try both lanes for every function; a unit already covered by an assembly
   initializer needed the trace macros' comma expression and statement block
   to reproduce the stores and call scheduling.
 - Inspect the late jump pass when a simple guard chooses a different
-  temporary register. In Madden 64's Overlay 1 state reset, the switch
+  temporary register. In an overlay state reset, the switch
   distinguished the active state from idle and other states through register
   allocation. The late jump pass then merged the two clearing paths and
   removed the active-state comparison, retaining the original register.
@@ -61,9 +61,12 @@ those). Try both lanes for every function; a unit already covered by an assembly
   justified by the object's semantics and needs separate evidence.
 - `-fno-expensive-optimizations` can also retain masks and change scheduling.
   `-O0` commonly uses `$fp` frames and places locals on the stack.
-- Fixed-point multiply `mult; mfhi $t6; mflo $t7; sll 16; srl 16; or` in FIXED registers is an inline-assembly
-  macro in the original (assisted class). In other registers it is plain C:
+- A signed 32-by-32 multiply followed by a 16-bit rescale can come from a
+  split 64-bit product in C:
   `union { s64 v; struct { u32 hi, lo; } w; } p; p.v = (s64)a * b; r = (p.w.hi << 16) | (p.w.lo >> 16);`
+  Compare operand allocation and delay slots independently. GCC 2.7.2 can
+  select `$t6` and `$t7` through GNU local register declarations. The callers,
+  reused source, and compiler output establish the original source form.
 
 ## ido
 

@@ -105,27 +105,26 @@ def classify(target: bytes, candidate: bytes | None, *, boundary_agrees: bool = 
     from .agenttools import _ops
     if not boundary_agrees:
         return "boundary", ["the function's own instructions give another start or size than the catalogue"]
-    if fixmul:
-        return "assisted", ["fixed-register multiply instructions merit a source provenance check"]
+    evidence = (["check the fixed-register multiply's compiler and source provenance"] if fixmul else [])
     if not candidate:
-        return "unwritten", ["no draft builds"]
+        return "unwritten", ["no draft builds", *evidence]
     a, b = _ops(target, 0), _ops(candidate.rstrip(b"\0") if len(candidate) > len(target) else candidate, 0)
     mn = lambda ops: [x.split(" ")[0] for x in ops]  # noqa: E731
     if a[:1] != b[:1] and a[:1] and b[:1] and a[0].startswith("addiu $sp") and b[0].startswith("addiu $sp"):
-        return "frame", [f"prologue {a[0]} vs {b[0]}"]
+        return "frame", [f"prologue {a[0]} vs {b[0]}", *evidence]
     if len(a) != len(b):
-        return "merge-tail", [f"{len(a)} target instructions vs {len(b)}"]
+        return "merge-tail", [f"{len(a)} target instructions vs {len(b)}", *evidence]
     if mn(a) == mn(b):
-        return "reg-swap", ["same instructions, registers differ"]
+        return "reg-swap", ["same instructions, registers differ", *evidence]
     if sorted(mn(a)) == sorted(mn(b)):
-        return "schedule", ["same instructions in another order"]
+        return "schedule", ["same instructions in another order", *evidence]
     diff = [(x, y) for x, y in zip(mn(a), mn(b)) if x != y]
     if diff and all(x in EXTENSIONS or y in EXTENSIONS for x, y in diff):
-        return "type", [f"extension/load width differs: {diff[0][0]} vs {diff[0][1]}"]
+        return "type", [f"extension/load width differs: {diff[0][0]} vs {diff[0][1]}", *evidence]
     loads = lambda ops: sum(1 for x in ops if x.startswith(("lw", "lh", "lb", "lui")))  # noqa: E731
     if loads(a) != loads(b):
-        return "hoist", [f"{loads(a)} target loads vs {loads(b)}"]
-    return "other", []
+        return "hoist", [f"{loads(a)} target loads vs {loads(b)}", *evidence]
+    return "other", evidence
 
 
 # ---------------------------------------------------------------------- work orders
@@ -188,8 +187,7 @@ class WorkOrder:
         if self.headers:
             parts += ["", "## Project headers copied into this folder",
                       f"{', '.join(self.headers)}. A header holding inline assembly (e.g. a fixed-point multiply "
-                      "macro) gives EXACT-ASSISTED, never plain C credit: use it only when the target's code "
-                      "is that macro's fixed instruction sequence."]
+                      "macro) gives EXACT-ASSISTED. Try ordinary C while the original source form is open."]
         parts += ["", "## Neighbours", *self.neighbours[:60]]
         if self.dossier:
             parts += ["", "## Earlier attempts on this function (do not repeat what they ruled out)"]
@@ -286,7 +284,7 @@ def build_work_order(ws: tools.Workspace, fn: tools.Function, folder: Path, doss
     fixed_multiply = fixed_register_multiply_shapes(target)
     category, evidence = classify(target, code, boundary_agrees=agrees,
                                   fixmul=bool(fixed_multiply))
-    if category == "assisted":
+    if agrees and fixed_multiply:
         evidence.extend(f"{len(sites)} sites with {shape}; first at 0x{fn.vram + sites[0]:08X}"
                         for shape, sites in fixed_multiply.items())
     try:

@@ -81,7 +81,10 @@ class ClassifyAndBoundaryTests(unittest.TestCase):
         self.assertEqual(stage.classify(a, longer)[0], "merge-tail")
         self.assertEqual(stage.classify(a, None)[0], "unwritten")
         self.assertEqual(stage.classify(a, regs, boundary_agrees=False)[0], "boundary")
-        self.assertEqual(stage.classify(a, regs, fixmul=True)[0], "assisted")
+        category, evidence = stage.classify(a, regs, fixmul=True)
+        self.assertEqual(category, "reg-swap")
+        self.assertTrue(any("provenance" in item for item in evidence))
+        self.assertEqual(stage.classify(a, None, fixmul=True)[0], "unwritten")
         swapped = self.words(0x27BDFFE8, 0x03E00008, 0x00851021, 0x27BD0018)
         self.assertEqual(stage.classify(a, swapped)[0], "schedule")
 
