@@ -87,6 +87,9 @@
 - If retail reads a field before saving the object pointer to a global and then calls with that field,
   capture the field in a local before the global assignment. Check the actual argument order and the
   assembler's expansion of any indexed global load feeding the same call.
+- If a lookup replaces an incoming identifier and the original value has no later use, try assigning
+  the lookup result back to the parameter. Check the resulting live range through later calls and
+  replay any existing callers when updating its declaration.
 - When boot code performs volatile I/O writes and then reads an offset header, model the header access
   with its evidenced width and order. Try advancing the original address variable by that offset before
   passing it to the decoder to preserve the address's live range through call setup.
