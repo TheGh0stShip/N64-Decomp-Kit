@@ -106,7 +106,7 @@ def classify(target: bytes, candidate: bytes | None, *, boundary_agrees: bool = 
     if not boundary_agrees:
         return "boundary", ["the function's own instructions give another start or size than the catalogue"]
     if fixmul:
-        return "assisted", ["fixed-point multiply sequence in fixed registers (inline-assembly macro class)"]
+        return "assisted", ["fixed-register multiply signature matches a known inline-assembly idiom"]
     if not candidate:
         return "unwritten", ["no draft builds"]
     a, b = _ops(target, 0), _ops(candidate.rstrip(b"\0") if len(candidate) > len(target) else candidate, 0)
@@ -257,7 +257,7 @@ def build_work_order(ws: tools.Workspace, fn: tools.Function, folder: Path, doss
                      budget: Budget | None = None, seed: str | Path | None = None,
                      seed_notes: str = "") -> WorkOrder:
     from . import causes as causemod
-    from .handforms import fixmul_sites
+    from .handforms import fixed_register_multiply_sites
     budget = budget or Budget()
     folder.mkdir(parents=True, exist_ok=True)
     lanes = ws.lanes(fn)
@@ -283,7 +283,8 @@ def build_work_order(ws: tools.Workspace, fn: tools.Function, folder: Path, doss
         if seed_code is not None and (draft.get("best_hunks") is None or hunks <= draft["best_hunks"]):
             code = seed_code                                 # diagnose the closer source
     target = ws.target(fn)
-    category, evidence = classify(target, code, boundary_agrees=agrees, fixmul=bool(fixmul_sites(target)))
+    category, evidence = classify(target, code, boundary_agrees=agrees,
+                                  fixmul=bool(fixed_register_multiply_sites(target)))
     try:
         cause_ids = [f"{c.id} ({c.confidence:.2f})" for c in
                      causemod.diagnose(target, code, fn.vram, pipeline=lanes[0][0].pipeline)][:6]

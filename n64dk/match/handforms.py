@@ -422,6 +422,27 @@ def fixmul_sites(target: bytes) -> list[int]:
     return sites
 
 
+def fixed_register_multiply_sites(target: bytes) -> list[int]:
+    """Return multiply offsets for the contiguous t6/t7 fixed-point signatures."""
+    words = _words(target)
+    sites = []
+    for index, word in enumerate(words):
+        # mult rs,rt; mfhi t6; mflo t7; sll t6,16; srl t7,16; or rd,t6,t7
+        if (word & 0xFC00FFFF == 0x18 and index + 5 < len(words)
+                and words[index + 1:index + 5]
+                == [0x00007010, 0x00007812, 0x000E7400, 0x000F7C02]
+                and words[index + 5] & 0xFFFF07FF == 0x01CF0025):
+            sites.append(index * 4)
+        # sra t6,rs,8; sra t7,rt,8; mult t6,t7; mflo rd; nop; nop
+        elif (word == 0x01CF0018 and 2 <= index and index + 3 < len(words)
+              and words[index - 2] & 0xFFE0FFFF == 0x00007203
+              and words[index - 1] & 0xFFE0FFFF == 0x00007A03
+              and words[index + 1] & 0xFFFF07FF == 0x12
+              and words[index + 2:index + 4] == [0, 0]):
+            sites.append(index * 4)
+    return sites
+
+
 # ------------------------------------------------------------------------------ selection
 CAUSE_FORMS = {
     "register": ("narrow-local", "split-compound", "chain", "global-aggregate", "tail"),

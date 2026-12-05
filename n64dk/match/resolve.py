@@ -672,10 +672,10 @@ def resolve(store: CaseStore, image: str, name: str, vram: int, target: bytes, e
     #     with the other edits; what the search leaves of the budget goes to the forms of its best
     #     source (stage 5c).
     from . import handforms
-    assisted = handforms.fixmul_sites(target)
+    assisted = handforms.fixed_register_multiply_sites(target)
     if assisted:
         case.stages.append({"stage": "assisted-class", "kind": "fixmul", "sites": assisted[:8],
-                            "note": "fixed-point multiply macro (inline asm in the project): assisted, not plain C"})
+                            "note": "fixed-register multiply signature merits an assembly provenance review"})
     hand_causes = [c.id for c in ranked]
     hand_reserve = 0
 

@@ -170,6 +170,17 @@ class FormTest(unittest.TestCase):
         fixmul = _code([0x00850018, 0x00007010, 0x00007812, 0x000E7400, 0x000F7C02, 0x01CF1025, 0x03E00008, 0])
         self.assertEqual(handforms.fixmul_sites(fixmul), [0])
         self.assertEqual(handforms.fixmul_sites(NARROW_TARGET), [])
+        self.assertEqual(handforms.fixed_register_multiply_sites(fixmul), [0])
+
+    def test_fixed_register_multiply_excludes_compiler_allocated_registers(self):
+        ordinary = _code([0x00850018, 0x00004010, 0x00004812, 0x00084400, 0x00094C02, 0x01091025])
+        self.assertEqual(handforms.fixmul_sites(ordinary), [0])
+        self.assertEqual(handforms.fixed_register_multiply_sites(ordinary), [])
+
+    def test_fixed_register_multiply_recognizes_shift8_with_complete_padding(self):
+        words = [0x00047203, 0x00057A03, 0x01CF0018, 0x00001012, 0, 0]
+        self.assertEqual(handforms.fixed_register_multiply_sites(_code(words)), [8])
+        self.assertEqual(handforms.fixed_register_multiply_sites(_code(words[:-1])), [])
 
     def test_the_search_has_the_forms_as_its_hand_family(self):
         found = [v for v in iterate.variants(PAIR_GLOBALS, "func_800A3294", ("hand",))]
