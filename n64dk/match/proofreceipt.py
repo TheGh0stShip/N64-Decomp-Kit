@@ -53,7 +53,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Mapping
 
-from ..elf import GP_RELATIVE, GP_SYMBOL, Elf
+from ..elf import GP_RELATIVE, GP_SYMBOL, R_MIPS_26, R_MIPS_HI16, R_MIPS_LO16, Elf
 from . import compare as cmp
 from . import pipeline as pipemod
 from . import proof as proofmod
@@ -479,15 +479,34 @@ def relocation_inputs(elf: Elf, vram: int, spec: BuildSpec, symbols: Mapping[str
 
 
 def object_digests(elf: Elf) -> dict:
-    """``loaded_sha256`` covers what the image receives (every loaded section's bytes and its
-    relocations); ``object_sha256`` the whole file (advisory)."""
-    loaded = []
+    """Record loaded bytes and relocation inputs separately from the advisory ELF hash.
+
+    Keep the original loaded digest for replaying receipts issued before relocation details
+    were recorded. The details are object inputs, while the comparison also needs placement.
+    """
+    loaded, details = [], []
     for name in verifymod.loaded_sections(elf):
         section = elf.section(name)
         relocations = [[item.offset, item.type, item.section if item.section is not None else item.symbol]
                        for item in cmp.relocations(elf, name)]
         loaded.append([name, section.size, _sha(section.data), relocations])
-    return {"object_sha256": _sha(elf.data), "loaded_sha256": canonical_digest(loaded)}
+        pairs = {}
+        sites = []
+        for offset, kind, index, addend in elf.relocations(section):
+            symbol = elf.symbols[index]
+            if symbol.section == 0xFFF1:
+                target = ["absolute", symbol.value]
+            elif 0 < symbol.section < len(elf.sections):
+                target = ["section", elf.sections[symbol.section].name, symbol.value]
+            else:
+                target = ["external", symbol.name]
+            local = symbol.bind == 0 or symbol.type == 3
+            gp0 = elf.gp0() if kind in GP_RELATIVE and local else 0
+            group = pairs.setdefault(index, len(pairs)) if kind in (R_MIPS_HI16, R_MIPS_LO16) else None
+            sites.append([offset, kind, target, addend, gp0, kind == R_MIPS_26 and local, group])
+        details.append([name, sites])
+    return {"object_sha256": _sha(elf.data), "loaded_sha256": canonical_digest(loaded),
+            "relocation_details_sha256": canonical_digest(details)}
 
 
 def comparison_digest(elf: Elf, vram: int, size: int, spec: BuildSpec, symbols: Mapping[str, int],
@@ -1225,11 +1244,15 @@ def replay(receipt: dict, ctx: Context, source: Path, *, expect: dict | None = N
         out.elf = elf
         out.checks["rebuild"] = "ok"
         rebuilt = object_digests(elf)
-        out.check("object", [] if rebuilt["loaded_sha256"] == receipt["object"]["loaded_sha256"] else
-                  ["the rebuilt object differs from the emitted object the receipt records (loaded sections or "
-                   "relocations)"])
-        if rebuilt["object_sha256"] != receipt["object"]["object_sha256"]:
-            out.notices.append("the object file differs outside its loaded sections (debug or path records)")
+        recorded_object = receipt["object"]
+        different = rebuilt["loaded_sha256"] != recorded_object["loaded_sha256"]
+        recorded_details = recorded_object.get("relocation_details_sha256")
+        if recorded_details is not None:
+            different |= rebuilt["relocation_details_sha256"] != recorded_details
+        out.check("object", ["the rebuilt object differs from the emitted object the receipt records "
+                             "(loaded sections or relocations)"] if different else [])
+        if not different and rebuilt["object_sha256"] != recorded_object["object_sha256"]:
+            out.notices.append("the full ELF file hash differs")
         out.check("relocations", _relocation_problems(receipt["relocations"],
                                                       relocation_inputs(elf, vram, spec, ctx.symbols)))
         verdict = _strict(ctx, elf, spec, vram, size, receipt["ownership"].get("section_sizes"))

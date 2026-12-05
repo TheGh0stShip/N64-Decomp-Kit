@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from n64dk.elf import R_MIPS_HI16, R_MIPS_LO16
+from n64dk.elf import R_MIPS_32, R_MIPS_HI16, R_MIPS_LO16
 from n64dk.match import proofreceipt as pr
 from n64dk.match.pipeline import BuildSpec
 from tests.test_verify_adversarial import (BASE, FUNC, GLOBAL, JR_RA, LUI, LW, NOP, NOTYPE, TEXT, build, i_type, image,
@@ -275,6 +275,26 @@ class StaleInputTest(Base):
         self.assertTrue(result.rebuilt)
         self.assertTrue(any(item.startswith("the rebuilt object differs") for item in result.failures))
         self.assertIn("strict verdict on replay is mismatch, the receipt records exact", result.failures)
+
+    def test_replay_records_offset_of_a_relocated_local_symbol(self):
+        def local_pointer(offset):
+            return build([(".text", words(JR_RA, NOP, NOP, NOP)), (".data", words(0))],
+                         [("local", offset, 0, FUNC, ".text")],
+                         {".data": [(0, R_MIPS_32, "local")]})
+
+        original, changed = local_pointer(0), local_pointer(4)
+        bases = {".text": TEXT, ".data": DATA}
+        self.assertNotEqual(original.relocate(".data", bases, {}), changed.relocate(".data", bases, {}))
+        context = self.world.ctx(data=bytes(image(original, bases)), builder=Builder(original))
+        receipt = self.world.issue(ctx=context)
+        self.assertEqual(pr.object_digests(changed)["loaded_sha256"], receipt["object"]["loaded_sha256"])
+        self.assertTrue(self.replay(receipt, ctx=context).ok)
+        result = self.replay(receipt, ctx=self.world.ctx(data=context.data, builder=Builder(changed)))
+        self.assertTrue(any(item.startswith("the rebuilt object differs") for item in result.failures))
+        self.assertFalse(result.notices)
+
+        del receipt["object"]["relocation_details_sha256"]
+        self.assertTrue(self.replay(reseal(receipt), ctx=context).ok)
 
 
 class Contexts:
