@@ -544,17 +544,22 @@ def build(source: Path, spec: BuildSpec, cfg: Config, workdir: Path,
         sort_keys=True)
     cache_key = hashlib.sha256(identity.encode()).hexdigest()
     cache = cfg.project / ".n64dk" / "object-cache" / cache_key[:2] / f"{cache_key}.o"
+    # The object cache contains only ELF files. A KMC pass dump such as the one
+    # requested by compiler-explain needs the compiler's intermediate files.
+    cache_object = not (pipe.startswith("kmc") and "-da" in spec.flags)
     with _CACHE_LOCK:
         _REQUESTED["builds"] += 1
         _OBJECT_KEYS.add(cache_key[:16])
         _SOURCE_TEXTS.add(json.loads(identity)["source"][:16])
-        if cache.is_file():
+        if cache_object and cache.is_file():
             _CACHE_STATS["hits"] += 1
             shutil.copy2(cache, obj)
             return obj
         _CACHE_STATS["misses"] += 1
 
     def retain() -> Path:
+        if not cache_object:
+            return obj
         with _CACHE_LOCK:
             cache.parent.mkdir(parents=True, exist_ok=True)
             if not cache.is_file():

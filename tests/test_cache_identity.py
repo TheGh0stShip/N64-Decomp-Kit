@@ -84,3 +84,37 @@ class ToolDigestCacheTest(unittest.TestCase):
         self.assertEqual(tool.stat().st_mtime_ns, timestamps.st_mtime_ns)
         self.assertNotEqual(pipeline._file_digest(tool), first)
         self.assertNotEqual(pipeline.pipeline_code_digest((tool,)), first_pipeline)
+
+
+class BuildArtifactCacheTest(unittest.TestCase):
+    def test_kmc_pass_dumps_are_kept_on_repeated_builds(self):
+        from unittest.mock import patch
+
+        from n64dk.match.pipeline import build
+        from n64dk.match.toolchain import Config
+
+        def compile_or_assemble(argv, cwd, **kwargs):
+            output = Path(argv[argv.index("-o") + 1])
+            output.write_bytes(b"output")
+            if "-da" in argv:
+                (cwd / "unit.c.sched").write_text("compiler pass")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "unit.c"
+            source.write_text("int f(void) { return 1; }")
+            cfg = load_config(root, None, None)
+            with patch.object(Config, "toolchain", return_value=root), patch(
+                "n64dk.match.pipeline._run", side_effect=compile_or_assemble
+            ) as run:
+                diagnostic = split_flags(["-O2", "-da"], "kmc+as")
+                for workdir in (root / "first", root / "second"):
+                    obj = build(source, diagnostic, cfg, workdir)
+                    self.assertTrue((obj.parent / "unit.c.sched").is_file())
+                self.assertEqual(run.call_count, 4)
+
+                ordinary = split_flags(["-O2"], "kmc+as")
+                for workdir in (root / "third", root / "fourth"):
+                    obj = build(source, ordinary, cfg, workdir)
+                    self.assertEqual(obj.read_bytes(), b"output")
+                self.assertEqual(run.call_count, 6)
