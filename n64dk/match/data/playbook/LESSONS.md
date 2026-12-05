@@ -53,6 +53,9 @@
 - Check the complete linked interval in the canonical manifest before assigning the target. A newly
   recognized call can land on a function inside a larger compiled unit. Replay that unit and use its
   physical entry as evidence for the caller's relocation.
+- Replay published manifests with a clean checkout of the Kit revision used by the project. When a
+  cross-image function name already spells its verified linked address, `--symbol=NAME:ADDR` supplies
+  the binding without a path-specific compiler or parser option.
 - Check the word after the final return delay slot before changing function boundaries. A direct call to
   Madden's allocation helper lands four bytes after the old catalogue start. Its stack adjustment and
   the preceding function's return establish the intervening word as a separate source span.
