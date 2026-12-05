@@ -36,6 +36,22 @@ def synthetic_rom() -> Rom:
 
 
 class SyntheticBootTests(unittest.TestCase):
+    def test_snmain_source_requires_complete_startup(self):
+        address = 0x80001000
+        prefix = [lui(SP, 0x8040), addiu(SP, SP, -16),
+                  lui(T0, 0x8020), addiu(T0, T0, 0x0000),
+                  lui(T1, 0x8020), addiu(T1, T1, 0x0100)]
+        clear = [0x11090005, 0, addiu(T0, T0, 4), 0x0109082B, bne(1, 0, -3), sw(0, -4, T0)]
+        call = [0x0C001000, 0, 0x0001008D]
+        packed = struct.pack(">15I", *(prefix + clear + call))
+        info = boot.analyse_segment(bytes(16) + packed, address - 16, address)
+        self.assertEqual(info.entry_source, boot.SNMAIN_SOURCE)
+        prefix[:2] = [lui(SP, 0x803F), ori(SP, SP, 0xFFF0)]
+        self.assertEqual(boot.entry_source(struct.pack(">15I", *(prefix + clear + call))), boot.SNMAIN_SOURCE)
+        self.assertIsNone(boot.entry_source(packed[:-4]))
+        self.assertIsNone(boot.entry_source(packed[:44] + bytes(4) + packed[48:]))
+        self.assertIsNone(boot.analyse(synthetic_rom()).entry_source)
+
     def test_static(self):
         info = boot.analyse(synthetic_rom())
         self.assertEqual(info.stack_top, 0x803FFFF0)

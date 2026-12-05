@@ -11,6 +11,7 @@ loader (decompressing or copying the program elsewhere) are reported as ``staged
 """
 from __future__ import annotations
 
+import struct
 from dataclasses import dataclass, field
 
 from . import mips
@@ -21,6 +22,11 @@ IPL3_COPY_SIZE = 0x100000
 M32 = 0xFFFFFFFF
 SP, RA = 29, 31
 CALLEE_SAVED = {16, 17, 18, 19, 20, 21, 22, 23, 28, 29, 30}
+SNMAIN_LAYOUT = struct.Struct(">15I")
+SNMAIN_SOURCE = (
+    "https://github.com/HighwayFrogs/frogger2-n64/blob/"
+    "883acffd611be1199d60bd2f889aaf8881801f02/N64/SNMAIN.S"
+)
 
 
 @dataclass
@@ -36,6 +42,7 @@ class BootInfo:
     staged: bool = False                                     # hands over to code outside the boot image
     calls: list[tuple[int, int]] = field(default_factory=list)  # (site, target) calls and exits, in order
     refs: list = field(default_factory=list)
+    entry_source: str | None = None
 
     def rom_to_vram(self, rom: int) -> int:
         return rom - self.main_rom + self.main_vram
@@ -59,6 +66,7 @@ def analyse(rom: Rom, window: int = 0x100, max_steps: int = 512) -> BootInfo:
     entry = rom.entry_vram
     info = BootInfo(entry=entry, main_rom=IPL3_COPY_ROM, main_vram=entry, copy_size=IPL3_COPY_SIZE)
     info.refs = mips.scan_refs(rom.data[IPL3_COPY_ROM:IPL3_COPY_ROM + window], entry)
+    info.entry_source = entry_source(rom.data[IPL3_COPY_ROM:IPL3_COPY_ROM + SNMAIN_LAYOUT.size])
     _walk(rom, info, max_steps)
     return info
 
@@ -67,6 +75,9 @@ def analyse_segment(data: bytes, vram: int, entry: int, max_steps: int = 512) ->
     """The same walk over code that is not in the ROM as is (a loader's unpacked output):
     ``data`` is loaded at ``vram`` and the walk starts at ``entry``."""
     info = BootInfo(entry=entry, main_rom=0, main_vram=vram, copy_size=len(data))
+    offset = entry - vram
+    if 0 <= offset <= len(data) - SNMAIN_LAYOUT.size:
+        info.entry_source = entry_source(data[offset:offset + SNMAIN_LAYOUT.size])
     _walk(_Bytes(data), info, max_steps)
     return info
 
@@ -86,6 +97,26 @@ def _word(rom: Rom, info: BootInfo, vram: int) -> int | None:
 
 def _sx16(v: int) -> int:
     return v - 0x10000 if v & 0x8000 else v
+
+
+def entry_source(code: bytes) -> str | None:
+    """Find external source for a complete known startup sequence.
+
+    SN Systems' SNMAIN clears one section, calls the game and traps on return.
+    Match the whole sequence, including both branch targets and delay slots.
+    A shorter entry that shares its stack setup and call is insufficient.
+    """
+    if len(code) < SNMAIN_LAYOUT.size:
+        return None
+    words = SNMAIN_LAYOUT.unpack_from(code)
+    if (words[0] >> 16 != 0x3C1D or words[1] >> 16 not in (0x27BD, 0x37BD)
+            or tuple(word >> 16 for word in words[2:6]) != (0x3C08, 0x2508, 0x3C09, 0x2529)
+            or words[6:12] != (0x11090005, 0, 0x25080004, 0x0109082B, 0x1420FFFD, 0xAD00FFFC)
+            or words[12] >> 26 != 3 or words[13:] != (0, 0x0001008D)):
+        return None
+    start = (((words[2] & 0xFFFF) << 16) + _sx16(words[3] & 0xFFFF)) & M32
+    end = (((words[4] & 0xFFFF) << 16) + _sx16(words[5] & 0xFFFF)) & M32
+    return SNMAIN_SOURCE if start <= end and ((start | end) & 3) == 0 else None
 
 
 def _walk(rom: Rom, info: BootInfo, max_steps: int) -> None:

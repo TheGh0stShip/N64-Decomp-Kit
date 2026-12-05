@@ -26,6 +26,8 @@ def info(args):
                 "bss": b.bss_start and f"0x{b.bss_start:08X}..0x{b.bss_end:08X}",
                 "hand_over": b.main_call and f"0x{b.main_call:08X}",
                 "staged": b.staged})
+    if b.entry_source:
+        out["entry_source"] = b.entry_source
     return out
 
 

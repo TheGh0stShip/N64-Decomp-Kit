@@ -226,6 +226,8 @@ def emulated_image(rom: Rom, b: bootmod.BootInfo, max_steps: int = 150_000_000) 
         "stack_top": stage2.stack_top and f"0x{stage2.stack_top:08X}",
         "bss": stage2.bss_start and f"0x{stage2.bss_start:08X}..0x{stage2.bss_end:08X}",
         "hand_over": stage2.main_call and f"0x{stage2.main_call:08X}"}
+    if stage2 and stage2.entry_source:
+        loader["stage2"]["entry_source"] = stage2.entry_source
     data_end = main.vram + len(main.data.rstrip(b"\0"))
     bss: tuple[int, int, str] | None = None
     if b.bss_start and main.vram < b.bss_start <= main.end:
