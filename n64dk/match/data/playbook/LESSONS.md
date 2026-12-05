@@ -72,6 +72,9 @@
 - Check dispatch table pointers as well as direct calls when locating a function entry. One or two global
   loads can precede the stack adjustment and initialize a local used later. Verify the full range at the
   dispatch target, including any initialized sections, before retiring the partial match.
+- When a procedure passes its own entry address as a lookup key, use the function symbol directly.
+  Check the callee's argument type and the address loaded at the relocation, then link from the verified
+  entry. This removes a fake external data symbol from the source and linker inputs.
 - For a shifted overlay, use the image mapping and reviewed catalogue to establish linked call targets.
   Add those linked aliases to the symbol inputs and replay the same C. Keep calls outside that image
   pending until their target overlay has independent evidence.
