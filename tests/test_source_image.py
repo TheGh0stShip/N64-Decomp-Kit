@@ -16,10 +16,10 @@ from n64dk.match.toolchain import Config
 class SourceImageTests(unittest.TestCase):
     base = 0x80000400
 
-    def span(self, name, address, data, section=".text", shared_prefix=0, **bases):
+    def span(self, name, address, data, section=".text", shared_prefix=0, alignment_padding=0, **bases):
         unit = Unit(name, Path(name), address, len(data),
                     BuildSpec("as", [], section_bases=bases), hashlib.sha256(data).hexdigest())
-        return SourceSpan(unit, section, shared_prefix)
+        return SourceSpan(unit, section, shared_prefix, alignment_padding)
 
     def run_link(self, spans, objects, size, symbols=None, external_data=(), windows=None):
         with tempfile.TemporaryDirectory() as work:
@@ -53,6 +53,19 @@ class SourceImageTests(unittest.TestCase):
         self.assertEqual(self.run_link(spans, objects, 8), data)
         with self.assertRaisesRegex(SourceLinkError, "uncovered"):
             self.run_link(spans[1:], objects, 8)
+
+    def test_placement_padding_requires_native_section_boundaries(self):
+        spans = [self.span("a", self.base, b"alpha", ".rodata"),
+                 self.span("b", self.base + 8, b"beta", ".rodata", alignment_padding=3)]
+        objects = {"a": write_elf([(".rodata", b"alpha", 2, 1, 0)]),
+                   "b": write_elf([(".rodata", b"beta", 2, 8, 0)])}
+        self.assertEqual(self.run_link(spans, objects, 12), b"alpha\0\0\0beta")
+        with self.assertRaisesRegex(SourceLinkError, "requires an adjacent section"):
+            self.run_link(spans[1:], objects, 12)
+        for invalid in ({**objects, "a": write_elf([(".rodata", b"alpha\0", 2, 1, 0)])},
+                        {**objects, "b": write_elf([(".rodata", b"beta", 2, 2, 0)])}):
+            with self.assertRaisesRegex(SourceLinkError, "compiled sections do not account"):
+                self.run_link(spans, invalid, 12)
 
     def test_extra_section_must_match_linked_image_bytes(self):
         code = b"code"

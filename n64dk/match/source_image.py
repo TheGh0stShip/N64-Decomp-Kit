@@ -54,6 +54,11 @@ class SourceSpan:
     unit: Unit
     section: str = ".text"
     shared_prefix: int = 0
+    alignment_padding: int = 0
+
+    @property
+    def owned_start(self) -> int:
+        return self.unit.vram + self.shared_prefix - self.alignment_padding
 
 
 def gaps(start: int, size: int, spans: list[SourceSpan]) -> list[tuple[int, int]]:
@@ -63,15 +68,20 @@ def gaps(start: int, size: int, spans: list[SourceSpan]) -> list[tuple[int, int]
         raise SourceLinkError("invalid image extent")
     cursor = start
     uncovered = []
-    for span in sorted(spans, key=lambda s: s.unit.vram + s.shared_prefix):
+    previous = None
+    for span in sorted(spans, key=lambda s: s.owned_start):
         unit = span.unit
-        owned = unit.vram + span.shared_prefix
+        owned = span.owned_start
         if (not 0 <= span.shared_prefix < unit.size or unit.vram < start or
                 owned < cursor or unit.vram + unit.size > end):
             raise SourceLinkError(f"{unit.name}: overlapping or out-of-bounds span at 0x{unit.vram:X}")
+        if span.alignment_padding and (span.alignment_padding < 0 or span.shared_prefix or previous is None
+                                       or previous.section != span.section or owned != cursor):
+            raise SourceLinkError(f"{unit.name}: alignment padding requires an adjacent section of the same kind")
         if cursor < owned:
             uncovered.append((cursor, owned))
         cursor = unit.vram + unit.size
+        previous = span
     if cursor < end:
         uncovered.append((cursor, end))
     return uncovered
@@ -187,6 +197,18 @@ def link_windows(windows: tuple[tuple[int, int], ...], spans: list[SourceSpan], 
                 if (symbol.bind == 1 and symbol.name and symbol.section == primary_index
                         and span.shared_prefix <= symbol.value < unit.size):
                     definitions.setdefault(symbol.name, set()).add(unit.vram + symbol.value)
+        if any(span.alignment_padding for span in spans):
+            by_end = {span.unit.vram + span.unit.size: (span.unit.size, elf.section(primary).size)
+                      for span, elf, _, primary in objects}
+            for span, elf, _, primary in objects:
+                if not span.alignment_padding:
+                    continue
+                declared_size, native_size = by_end[span.owned_start]
+                alignment = elf.section(primary).align
+                if (native_size != declared_size or alignment & (alignment - 1)
+                        or span.owned_start + (-span.owned_start % alignment) != span.unit.vram):
+                    raise SourceLinkError(f"{span.unit.name}: compiled sections do not account for alignment padding")
+            # The verified placement gaps retain the output buffer's initial zeros.
         ambiguous = {}
         for name, addresses in definitions.items():
             if len(addresses) == 1:
