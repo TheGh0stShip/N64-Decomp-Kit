@@ -1671,6 +1671,19 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual(units[0].spec.flags[-1], "-mcpu=r8000")
             self.assertEqual(units[0].spec.pipeline, "kmc+builtin")
 
+    def test_explicit_malformed_text_digest_reports_source_and_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            table = root / "kmc.tsv"
+            table.write_text("# ROM_START\tSIZE\tSOURCE\tFLAGS\tSHA256_TEXT\n"
+                             f"0x1000\t0x20\tsrc/x.c\t-O2\t{'a' * 63}\n")
+            with self.assertRaisesRegex(ValueError, r"kmc.tsv:2: expected .* SHA-256 digest for src/x.c"):
+                manifest.parse(table, root, lambda off: off)
+            table.write_text("0x1000\t0x20\tsrc/x.c\t-O2\t\n"
+                             "0x1020\t0x20\tsrc/y.c\t-O2\n")
+            self.assertEqual([unit.digest for unit in manifest.parse(table, root, lambda off: off)],
+                             [None, None])
+
     def test_flag_roundtrip(self):
         spec = split_flags(["--assembler=asn64", "--symbol=x:0x80001000", "--normalizer-legacy", "-O2"], "kmc")
         self.assertEqual(spec.pipeline, "kmc+asn64")

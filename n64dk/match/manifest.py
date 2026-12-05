@@ -84,8 +84,11 @@ def parse(path: Path, project: Path, rom_to_vram, pipeline: str | None = None,
         if HEX.match(cols[0]) and not HEX.match(cols[2]):
             start, size, src = int(cols[0], 16), int(cols[1], 16), cols[2]
             rest = cols[3:]
-            digest = rest[-1] if rest and DIGEST.match(rest[-1]) else None
-            flag_text = rest[0] if rest and not DIGEST.match(rest[0]) else ""
+            digest_text = rest[-1].strip() if rest else ""
+            digest = digest_text if DIGEST.fullmatch(digest_text) else None
+            if len(rest) >= 2 and digest_text and digest is None:
+                raise ValueError(f"{path}:{lineno}: expected a 64-character lowercase SHA-256 digest for {src}")
+            flag_text = rest[0] if rest and not DIGEST.fullmatch(rest[0].strip()) else ""
             source = project / src
             row_pipe = pipe
             if source.suffix in (".s", ".S") and not flag_text:
