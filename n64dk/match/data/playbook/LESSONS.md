@@ -30,3 +30,10 @@
   made seven functions pass strict verification with the same C source and compiler flags.
 - A function catalogued a few words late (after padding, its prologue left out) looks like a fragment of the
   function before it: check `boundary` and verify the whole function from its prologue, never merge it backward.
+- Check dispatch table pointers as well as direct calls when locating a function entry. Madden had several
+  entries with one or two global-load instructions before the stack adjustment. A byte match beginning at the
+  stack adjustment hid an uninitialized C local. Verify the full range at the dispatch target, including any
+  initialized sections, before retiring the partial match.
+- Recover archived near matches by checking whether their first difference comes from the assembler.
+  Madden's literal-pair cases matched once the existing generic ASN64 recipe expanded `li.d` into two word
+  loads. Record the text and literal pool proofs together.
