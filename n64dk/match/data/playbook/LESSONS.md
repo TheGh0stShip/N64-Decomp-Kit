@@ -51,6 +51,9 @@
   against the same physical overlay and check that it actually emits the same relocation family.
   Reused virtual addresses can refer to different objects in different overlays. Keep the
   binding on the consuming unit and re-link the complete window with its checked-in inputs.
+  If the donor also needs a binding, resolve and verify the full donor first from independent
+  evidence. Then use its pointer store or load as evidence for the consumer, without letting
+  the consumer's inferred address feed back into the donor's proof.
 - For an uninitialized buffer passed to an SDK routine, trace the whole call including its
   delay slot. When the call resolves to a matched SDK routine, use its declared argument types
   and the actual size or count to establish the referenced storage. A call to
