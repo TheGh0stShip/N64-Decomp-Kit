@@ -75,6 +75,9 @@
 - When a procedure passes its own entry address as a lookup key, use the function symbol directly.
   Check the callee's argument type and the address loaded at the relocation, then link from the verified
   entry. This removes a fake external data symbol from the source and linker inputs.
+- If retail reads a field before saving the object pointer to a global and then calls with that field,
+  capture the field in a local before the global assignment. Check the actual argument order and the
+  assembler's expansion of any indexed global load feeding the same call.
 - For a shifted overlay, use the image mapping and reviewed catalogue to establish linked call targets.
   Add those linked aliases to the symbol inputs and replay the same C. Keep calls outside that image
   pending until their target overlay has independent evidence.
