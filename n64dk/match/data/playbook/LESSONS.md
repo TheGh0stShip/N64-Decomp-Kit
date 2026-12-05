@@ -36,6 +36,12 @@
   block-scoped command pointer per command.
 - Before typing a global, check its type in the project's matched sources (`neighbours`): an `lh` of an s32
   global means `x >> 16`.
+- A byte load may name the interior of an existing record. Look for a matched producer or consumer
+  that copies the whole record, then check that the compiled copy reaches the byte and that its
+  offset is inside the declared size. Try reading the byte through the existing record declaration
+  with the signedness of the retail load. Rebuild the record's peers and the consumer. The
+  consumer should relocate to the record symbol plus the field offset, and the placement must
+  still produce an exact source-only link.
 - Before changing local lifetimes to fix a register-only diff, check the caller and callee together. Read
   argument setup through the call's delay slot and compare it with the registers the callee reads before
   assigning them. Restoring a missing argument can recover the caller's register allocation. Removing
