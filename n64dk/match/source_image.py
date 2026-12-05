@@ -14,8 +14,38 @@ from .pipeline import BuildError, build
 from .toolchain import Config
 
 
+@dataclass(frozen=True)
+class BindingIssue:
+    unit: str
+    unit_vram: int
+    section: str
+    section_base: int | None
+    kind: str
+    target: str
+    sites: tuple[tuple[int, int], ...] = ()
+    candidate_addresses: tuple[int, ...] = ()
+
+    def __str__(self) -> str:
+        owner = f"{self.unit}@0x{self.unit_vram:X}"
+        if self.kind == "unplaced_section":
+            return f"{owner}: unplaced initialized {self.section}"
+        if self.kind == "unplaced_reference":
+            reason = f"refers to an unplaced {self.target}"
+        elif self.candidate_addresses:
+            owners = ", ".join(f"0x{address:08X}" for address in self.candidate_addresses)
+            reason = f"ambiguous symbol {self.target} has source definitions at {owners}"
+        else:
+            reason = f"undefined symbol {self.target}"
+        locations = ", ".join(f"+0x{offset:X} (type {kind})" for offset, kind in self.sites[:8])
+        if len(self.sites) > 8:
+            locations += f", {len(self.sites) - 8} more"
+        return f"{owner}: {self.section}: {reason} at relocation sites {locations}"
+
+
 class SourceLinkError(ValueError):
-    pass
+    def __init__(self, message: str, *, binding_issues: tuple[BindingIssue, ...] = ()):
+        super().__init__(message)
+        self.binding_issues = binding_issues
 
 
 @dataclass(frozen=True)
@@ -63,34 +93,25 @@ def _prepare(span: SourceSpan, cfg: Config, work: Path) -> tuple[Elf, dict[str, 
     return elf, bases, section.name
 
 
-def _binding_errors(elf: Elf, section: Section, bases: dict[str, int], symbols: dict[str, int],
-                    ambiguous: dict[str, tuple[int, ...]]) -> list[str]:
-    errors: dict[str, list[tuple[int, int]]] = {}
-    for offset, kind, index, _ in elf.relocations(section):
+def _binding_issues(unit: Unit, elf: Elf, section: Section, bases: dict[str, int],
+                    symbols: dict[str, int], ambiguous: dict[str, tuple[int, ...]]) -> list[BindingIssue]:
+    errors: dict[tuple[str, str], set[tuple[int, int]]] = {}
+    for offset, relocation_type, index, _ in elf.relocations(section):
         symbol = elf.symbols[index]
-        site = (offset, kind)
+        site = (offset, relocation_type)
         if 0 < symbol.section < len(elf.sections):
             name = elf.sections[symbol.section].name
             if name not in bases:
-                errors.setdefault(f"refers to an unplaced {name}", []).append(site)
+                errors.setdefault(("unplaced_reference", name), set()).add(site)
         elif symbol.section != 0xFFF1 and symbol.name not in symbols:
-            if addresses := ambiguous.get(symbol.name):
-                owners = ", ".join(f"0x{address:08X}" for address in addresses)
-                reason = f"ambiguous symbol {symbol.name} has source definitions at {owners}"
-            else:
-                reason = f"undefined symbol {symbol.name}"
-            errors.setdefault(reason, []).append(site)
-        if kind in GP_RELATIVE and GP_SYMBOL not in symbols:
-            errors.setdefault(f"undefined symbol {GP_SYMBOL}", []).append(site)
+            issue_kind = "ambiguous_symbol" if symbol.name in ambiguous else "undefined_symbol"
+            errors.setdefault((issue_kind, symbol.name), set()).add(site)
+        if relocation_type in GP_RELATIVE and GP_SYMBOL not in symbols:
+            errors.setdefault(("undefined_symbol", GP_SYMBOL), set()).add(site)
 
-    reports = []
-    for reason, sites in sorted(errors.items()):
-        unique = sorted(set(sites))
-        locations = ", ".join(f"+0x{offset:X} (type {kind})" for offset, kind in unique[:8])
-        if len(unique) > 8:
-            locations += f", {len(unique) - 8} more"
-        reports.append(f"{reason} at relocation sites {locations}")
-    return reports
+    return [BindingIssue(unit.name, unit.vram, section.name, bases[section.name], kind, target,
+                         tuple(sorted(sites)), ambiguous.get(target, ()) if kind == "ambiguous_symbol" else ())
+            for (kind, target), sites in sorted(errors.items())]
 
 
 def link_image(start: int, size: int, spans: list[SourceSpan], cfg: Config,
@@ -140,12 +161,13 @@ def link_image(start: int, size: int, spans: list[SourceSpan], cfg: Config,
                 if not section.data or section.name not in (primary, *COMPARED, ".rdata", ".text"):
                     continue
                 if section.name not in bases:
-                    errors.append(f"{unit.name}@0x{unit.vram:X}: unplaced initialized {section.name}")
+                    errors.append(BindingIssue(unit.name, unit.vram, section.name, None,
+                                               "unplaced_section", section.name))
                     continue
-                for error in _binding_errors(elf, section, bases, pinned, ambiguous):
-                    errors.append(f"{unit.name}@0x{unit.vram:X}: {section.name}: {error}")
+                errors.extend(_binding_issues(unit, elf, section, bases, pinned, ambiguous))
         if errors:
-            raise SourceLinkError("incomplete relocation declarations:\n  " + "\n  ".join(errors))
+            raise SourceLinkError("incomplete relocation declarations:\n  " + "\n  ".join(map(str, errors)),
+                                  binding_issues=tuple(errors))
 
         for span, elf, bases, primary in objects:
             unit = span.unit

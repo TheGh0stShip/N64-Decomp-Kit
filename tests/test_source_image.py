@@ -141,6 +141,24 @@ class SourceImageTests(unittest.TestCase):
         self.assertIn("undefined symbol callee at relocation sites +0x0 (type 2), +0x4 (type 2)", message)
         self.assertIn("a@0x80000400: .rodata: undefined symbol table", message)
         self.assertIn("b@0x80000408: .text: undefined symbol state", message)
+        issues = {issue.target: issue for issue in failure.exception.binding_issues}
+        self.assertEqual(issues["callee"].sites, ((0, R_MIPS_32), (4, R_MIPS_32)))
+        self.assertEqual(issues["table"].section_base, self.base - 4)
+        self.assertEqual(issues["table"].unit_vram, self.base)
+        self.assertEqual(issues["state"].unit, "b")
+
+    def test_binding_issues_retain_every_site_in_a_compact_diagnostic(self):
+        offsets = tuple(range(0, 40, 4))
+        span = self.span("a", self.base, bytes(40))
+        blob = write_elf([(".text", bytes(40), 6, 4, 0)], [("table", 0, 0, None, 1, 1)],
+                         {".text": [(offset, R_MIPS_32, "table") for offset in offsets]})
+        with self.assertRaises(SourceLinkError) as failure:
+            self.run_link([span], {"a": blob}, 40)
+        issue, = failure.exception.binding_issues
+        self.assertEqual(issue.kind, "undefined_symbol")
+        self.assertEqual(issue.target, "table")
+        self.assertEqual(issue.sites, tuple((offset, R_MIPS_32) for offset in offsets))
+        self.assertIn("2 more", str(failure.exception))
 
     def test_gp_relocation_reports_both_missing_inputs_at_the_same_site(self):
         span = self.span("a", self.base, bytes(4))
@@ -150,6 +168,7 @@ class SourceImageTests(unittest.TestCase):
             self.run_link([span], {"a": blob}, 4)
         for symbol in ("state", "_gp"):
             self.assertIn(f"undefined symbol {symbol} at relocation sites +0x0 (type 7)", str(failure.exception))
+        self.assertEqual({issue.target for issue in failure.exception.binding_issues}, {"state", "_gp"})
 
     def test_short_section_cannot_synthesize_owned_zero_bytes(self):
         span = self.span("a", self.base, b"code" + bytes(4))
