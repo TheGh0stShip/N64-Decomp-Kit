@@ -10,6 +10,9 @@
 - A lone operand reversal in an address addition can still block a byte match. Madden's odd-vertex
   lookup matched when written as a 32-bit byte offset plus the base address. Verify the stride, alignment,
   and target pointer width before trying this form.
+- If a table field's linked symbol names the field in the first record, try indexing that byte symbol
+  by the record stride. Keeping a computed record pointer can make GCC share the load and store address,
+  whereas separate indexed expressions can reproduce the historical assembler's address expansion.
 - Display-list code matches when written with the SDK's `Gfx` type and macros as the SDK expands them, one
   block-scoped command pointer per command.
 - Before typing a global, check its type in the project's matched sources (`neighbours`): an `lh` of an s32
