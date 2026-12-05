@@ -143,6 +143,46 @@
   "middleware_strings": []
  },
  {
+  "file": "BattleTanx (USA)",
+  "title": "BATTLETANX",
+  "game_id": "NBXE",
+  "rev": "0",
+  "sha1": "535860d941738ac1210c20a9b80114fea0e0ff17",
+  "rom_mb": 8,
+  "program": "static",
+  "packed": false,
+  "functions": 1738,
+  "sdk_version": "2.0D/2.0E/2.0F/2.0G/2.0H:libultra_rom, 2.0D/2.0E/2.0F/2.0G/2.0H:libultra, 2.0I:libultra_rom",
+  "sdk_functions_matched": 243,
+  "compiler_share": "kmc 83%, ido 17%",
+  "recipe": "kmc+asn64 -O2 -G0 -mips3 -mgp32 -mfp32",
+  "debug_build": false,
+  "microcode_strings": [
+   "RSP Gfx ucode F3DEX         1.21 Yoshitaka Yasumoto Nintendo."
+  ],
+  "middleware_strings": []
+ },
+ {
+  "file": "BattleTanx - Global Assault (USA)",
+  "title": "BATTLETANXGA",
+  "game_id": "NBQE",
+  "rev": "0",
+  "sha1": "805248fb0a0ee694cad8d7dc927b631d860dd8cf",
+  "rom_mb": 8,
+  "program": "static",
+  "packed": false,
+  "functions": 1879,
+  "sdk_version": "2.0D/2.0E/2.0F/2.0G/2.0H:libultra_rom",
+  "sdk_functions_matched": 255,
+  "compiler_share": "kmc 88%, ido 12%",
+  "recipe": "kmc+asn64 -O2 -G0 -mips3 -mgp32 -mfp32",
+  "debug_build": false,
+  "microcode_strings": [
+   "RSP Gfx ucode F3DEX       fifo 2.07  Yoshitaka Yasumoto 1998 Nintendo."
+  ],
+  "middleware_strings": []
+ },
+ {
   "file": "Beetle Adventure Racing! (USA) (En,Fr,De)",
   "title": "Beetle Adventure Rac",
   "game_id": "NNSE",
@@ -513,7 +553,7 @@
   "rom_mb": 4,
   "program": "static",
   "packed": false,
-  "functions": 807,
+  "functions": 805,
   "sdk_version": "2.0D/2.0E/2.0F/2.0G/2.0H:libultra_rom, 2.0D/2.0E/2.0F/2.0G/2.0H:libultra, 2.0I:libultra_rom",
   "sdk_functions_matched": 226,
   "compiler_share": "kmc 89%, ido 11%",
@@ -606,15 +646,15 @@
  {
   "file": "Madden Football 64 (USA)",
   "title": "MADDEN 64",
-  "game_id": "",
-  "rev": "",
+  "game_id": "N8ME",
+  "rev": "0",
   "sha1": "b0de34b759f18ad86d39a4c68c9840d35ce25809",
   "rom_mb": 12,
   "program": "emulated",
   "packed": true,
-  "functions": 1377,
+  "functions": 1383,
   "sdk_version": "2.0D/2.0E/2.0F/2.0G/2.0H:libultra_rom, 2.0I:libultra_rom",
-  "sdk_functions_matched": 134,
+  "sdk_functions_matched": 135,
   "compiler_share": "kmc 83%, ido 17%",
   "recipe": "kmc+asn64 -O2 -G0 -mips3 -mgp32 -mfp32",
   "debug_build": false,
@@ -683,6 +723,26 @@
    "RSP Gfx ucode F3DLX.Rej fifo 2.08 Yoshitaka Yasumoto 1999 Nintendo.",
    "RSP Gfx ucode L3DEX fifo 2.08 Yoshitaka Yasumoto 1999 Nintendo.",
    "RSP Gfx ucode S2DEX fifo 2.08 Yoshitaka Yasumoto 1999 Nintendo."
+  ],
+  "middleware_strings": []
+ },
+ {
+  "file": "Nagano Winter Olympics '98 (USA)",
+  "title": "NAGANO OLYMPICS",
+  "game_id": "NH5E",
+  "rev": "0",
+  "sha1": "eaf543e195731031a84f4136b506449209e3a8f5",
+  "rom_mb": 12,
+  "program": "static",
+  "packed": false,
+  "functions": 1470,
+  "sdk_version": "2.0D/2.0E/2.0F/2.0G/2.0H:libultra_rom, 2.0D/2.0E/2.0F/2.0G/2.0H:libultra",
+  "sdk_functions_matched": 220,
+  "compiler_share": "ido 98%, kmc 2%",
+  "recipe": "ido5.3 -O2 -mips2 -non_shared -G 0 -Xcpluscomm -Wab,-r4300_mul",
+  "debug_build": false,
+  "microcode_strings": [
+   "RSP Gfx ucode F3DEX         1.21 Yoshitaka Yasumoto Nintendo."
   ],
   "middleware_strings": []
  },
@@ -977,6 +1037,26 @@
   "middleware_strings": []
  },
  {
+  "file": "Rugrats - Scavenger Hunt (USA)",
+  "title": "RUGRATSSCAVENGERHUNT",
+  "game_id": "NRGE",
+  "rev": "0",
+  "sha1": "fb2a62f1625630d6f0beb5fd00a32e12155d50e8",
+  "rom_mb": 16,
+  "program": "static",
+  "packed": false,
+  "functions": 1270,
+  "sdk_version": "2.0D/2.0E/2.0F/2.0G/2.0H:libgultra_rom, 2.0I:libgultra_rom, 2.0D/2.0E/2.0F/2.0G/2.0H:libgultra, 2.0I:libgultra",
+  "sdk_functions_matched": 224,
+  "compiler_share": "kmc 83%, ido 17%",
+  "recipe": "kmc+asn64 -O2 -G0 -mips3 -mgp32 -mfp32",
+  "debug_build": false,
+  "microcode_strings": [
+   "RSP Gfx ucode F3DEX         1.23 Yoshitaka Yasumoto Nintendo."
+  ],
+  "middleware_strings": []
+ },
+ {
   "file": "Scooby-Doo! - Classic Creep Capers (USA) (Rev 1)",
   "title": "SCOOBY-DOO",
   "game_id": "NSYE",
@@ -1141,6 +1221,46 @@
   "microcode_strings": [
    "RSP Gfx ucode F3DEX.NoN fifo 2.03 Yoshitaka Yasumoto 1998 Nintendo.",
    "RSP Gfx ucode F3DLX.Rej fifo 2.03 Yoshitaka Yasumoto 1998 Nintendo."
+  ],
+  "middleware_strings": []
+ },
+ {
+  "file": "Superman - The New Superman Adventures (USA)",
+  "title": "SUPERMAN",
+  "game_id": "NSPE",
+  "rev": "0",
+  "sha1": "c271db752610c9581e1ba1e9125ea8ecdb56f74f",
+  "rom_mb": 8,
+  "program": "static",
+  "packed": false,
+  "functions": 1056,
+  "sdk_version": "2.0D/2.0E/2.0F/2.0G/2.0H:libultra_rom, 2.0I:libultra_rom, 2.0D/2.0E/2.0F/2.0G/2.0H:libultra",
+  "sdk_functions_matched": 268,
+  "compiler_share": "ido 85%, kmc 15%",
+  "recipe": "ido5.3 -O2 -mips2 -non_shared -G 0 -Xcpluscomm -Wab,-r4300_mul",
+  "debug_build": false,
+  "microcode_strings": [
+   "RSP Gfx ucode F3DEX         1.23 Yoshitaka Yasumoto Nintendo."
+  ],
+  "middleware_strings": []
+ },
+ {
+  "file": "Sydney 2000 (USA prototype)",
+  "title": "Syd2k USA",
+  "game_id": "",
+  "rev": "0",
+  "sha1": "711c79790a713e65cc2ecb4857f35898b8e92985",
+  "rom_mb": 32,
+  "program": "static",
+  "packed": false,
+  "functions": 743,
+  "sdk_version": "2.0J:libgultra_rom",
+  "sdk_functions_matched": 228,
+  "compiler_share": "kmc 92%, ido 8%",
+  "recipe": "kmc+asn64 -O2 -G0 -mips3 -mgp32 -mfp32",
+  "debug_build": false,
+  "microcode_strings": [
+   "RSP Gfx ucode F3DEX       fifo 2.08  Yoshitaka Yasumoto 1999 Nintendo."
   ],
   "middleware_strings": []
  },
@@ -1340,7 +1460,7 @@
   "rom_mb": 4,
   "program": "static",
   "packed": false,
-  "functions": 777,
+  "functions": 775,
   "sdk_version": "2.0D/2.0E/2.0F/2.0G/2.0H:libultra_rom, 2.0D/2.0E/2.0F/2.0G/2.0H:libultra, 2.0I:libultra_rom",
   "sdk_functions_matched": 238,
   "compiler_share": "kmc 91%, ido 9%",
