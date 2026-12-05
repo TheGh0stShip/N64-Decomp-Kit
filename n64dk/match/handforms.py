@@ -422,6 +422,29 @@ def fixmul_sites(target: bytes) -> list[int]:
     return sites
 
 
+def split_multiply_sites(code: bytes) -> dict[int, int]:
+    """Offsets and product opcodes for contiguous 16.16 multiplies, regardless of GPR choice."""
+    words = _words(code)
+    sites = {}
+    for index, (mult, hi, lo, left, right, join) in enumerate(zip(
+            words, words[1:], words[2:], words[3:], words[4:], words[5:])):
+        opcode = mult & 0xFC00FFFF
+        if opcode not in (0x18, 0x19) or hi & 0xFFFF07FF != 0x10 or lo & 0xFFFF07FF != 0x12:
+            continue
+        if left & 0xFFE007FF != 0x400 or right & 0xFFE007FF != 0x402:
+            continue
+        high, low = (hi >> 11) & 31, (lo >> 11) & 31
+        upper, lower = (left >> 11) & 31, (right >> 11) & 31
+        if not all((high, low, upper, lower)) or high == low or upper in (low, lower):
+            continue
+        if ((left >> 16) & 31, (right >> 16) & 31) != (high, low):
+            continue
+        inputs = ((join >> 21) & 31, (join >> 16) & 31)
+        if join & 0xFC0007FF == 0x25 and inputs in ((upper, lower), (lower, upper)):
+            sites[index * 4] = opcode
+    return sites
+
+
 def fixed_register_multiply_shapes(target: bytes) -> dict[str, list[int]]:
     """Group multiply offsets by the two contiguous t6/t7 fixed-point forms."""
     words = _words(target)

@@ -177,6 +177,14 @@ class FormTest(unittest.TestCase):
         self.assertEqual(handforms.fixmul_sites(ordinary), [0])
         self.assertEqual(handforms.fixed_register_multiply_sites(ordinary), [])
 
+    def test_split_multiply_tracks_dataflow_and_signedness(self):
+        words = [0x00850018, 0x00001010, 0x00001812, 0x00022400, 0x00031402, 0x00822025]
+        unsigned = [words[0] | 1, *words[1:]]
+        self.assertEqual(handforms.split_multiply_sites(_code(words + unsigned)), {0: 0x18, 24: 0x19})
+        # Shift the high half over the low half before consuming the latter.
+        words[3] = 0x00021C00
+        self.assertEqual(handforms.split_multiply_sites(_code(words)), {})
+
     def test_fixed_register_multiply_recognizes_shift8_with_complete_padding(self):
         words = [0x00047203, 0x00057A03, 0x01CF0018, 0x00001012, 0, 0]
         self.assertEqual(handforms.fixed_register_multiply_sites(_code(words)), [8])

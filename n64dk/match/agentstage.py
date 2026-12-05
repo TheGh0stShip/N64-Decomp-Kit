@@ -255,7 +255,7 @@ def build_work_order(ws: tools.Workspace, fn: tools.Function, folder: Path, doss
                      budget: Budget | None = None, seed: str | Path | None = None,
                      seed_notes: str = "") -> WorkOrder:
     from . import causes as causemod
-    from .handforms import fixed_register_multiply_shapes
+    from .handforms import fixed_register_multiply_shapes, split_multiply_sites
     budget = budget or Budget()
     folder.mkdir(parents=True, exist_ok=True)
     lanes = ws.lanes(fn)
@@ -287,6 +287,14 @@ def build_work_order(ws: tools.Workspace, fn: tools.Function, folder: Path, doss
     if agrees and fixed_multiply:
         evidence.extend(f"{len(sites)} sites with {shape}; first at 0x{fn.vram + sites[0]:08X}"
                         for shape, sites in fixed_multiply.items())
+        split_sites = fixed_multiply.get("high/low halves combined after multiply", [])
+        if code and split_sites:
+            compiled_sites = split_multiply_sites(code)
+            matched = sum(compiled_sites.get(site) == 0x18 for site in split_sites)
+            if matched:
+                evidence.append(f"The draft emits the signed multiply, both shifts, and the OR at "
+                                f"{matched} of {len(split_sites)} fixed-point sites. Inspect allocation "
+                                "and surrounding instructions at those sites.")
     try:
         cause_ids = [f"{c.id} ({c.confidence:.2f})" for c in
                      causemod.diagnose(target, code, fn.vram, pipeline=lanes[0][0].pipeline)][:6]
