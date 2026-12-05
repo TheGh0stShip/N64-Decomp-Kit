@@ -157,13 +157,15 @@ def verify_units(units: list[Unit], cfg: Config, rom: bytes, vram_to_rom, symbol
                 row.update(verdict="build-failed", error=error, cached=False)
                 continue
             local = declared.copy()
-            try:
-                local.update(symmod.from_source(unit.source.read_text(errors="replace"), local))
-            except OSError:
-                pass
+            # The candidate's own text is not proof authority: an ``LDSYM name = 0x...`` comment or an
+            # ``__asm__("D_80012340")`` alias in the source would otherwise become a *declared*
+            # address (and survive ``SymbolMap.explicit``), letting a unit vouch for itself.  Only the
+            # project map, peer definitions and the row's ``--symbol`` pins are declarations, as in
+            # ``engine._compare_at``.
             local.update(unit.spec.symbols)
             verdict = verifymod.strict_compare(elf, rom, vram_to_rom, unit.vram, unit.size, local,
-                                               unit.spec.section_bases, unit.section_sizes or None, starts)
+                                               unit.spec.section_bases, unit.section_sizes or None, starts,
+                                               unit.spec.foreign_symbols, accept_alignment_padding=True)
             record = {"verdict": verdict.verdict,
                       "assumptions": [a.as_dict() for a in verdict.assumptions],
                       "conflicts": verdict.conflicts, "notes": verdict.notes[:8],
@@ -180,13 +182,14 @@ def strict_source(source: bytes, suffix: str, spec, cfg: Config, rom: bytes, vra
                   symbols: symmod.SymbolMap, section_sizes: dict[str, int] | None = None,
                   function_starts: set[int] | None = None) -> verifymod.Verdict:
     """Build one candidate source and return its strict verdict (declared information only:
-    symbol files, ``--symbol``/``--section-base`` pins and source markers)."""
+    symbol files and ``--symbol``/``--section-base`` pins; markers in the candidate's own text
+    are not declarations)."""
     with tempfile.TemporaryDirectory(prefix="n64dk-strict-") as tmp:
         path = Path(tmp) / ("candidate" + (suffix or ".c"))
         path.write_bytes(source)
         elf = Elf.load(pipemod.build(path, spec, cfg, Path(tmp) / "build"))
-        local = symbols.copy()
-        local.update(symmod.from_source(source.decode(errors="replace"), local))
+        local = symbols.copy()                   # candidate source markers are not declarations
         local.update(spec.symbols)
         return verifymod.strict_compare(elf, rom, vram_to_rom, vram, size, local, spec.section_bases,
-                                        section_sizes, function_starts)
+                                        {**spec.section_sizes, **(section_sizes or {})} or None,
+                                        function_starts, spec.foreign_symbols)

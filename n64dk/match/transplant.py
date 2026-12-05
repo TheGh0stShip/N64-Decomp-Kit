@@ -1972,7 +1972,7 @@ def manifest_declared_addresses(paths) -> set[int]:
     """Addresses a project declares in manifest flags (``--symbol=``, ``--section-base=``)."""
     out = set()
     for path in paths:
-        for m in re.finditer(r"--(?:symbol|section-base)=[^:\s]+:(0x[0-9A-Fa-f]+)", Path(path).read_text()):
+        for m in re.finditer(r"--(?:(?:foreign-)?symbol|section-base)=[^:\s]+:(0x[0-9A-Fa-f]+)", Path(path).read_text()):
             out.add(int(m.group(1), 16))
     return out
 

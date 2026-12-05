@@ -21,6 +21,7 @@ and Mario Kart 64 (NKTE), located through `n64dk.fixtures` (roms.toml / N64DK_RO
 | `n64dk.analysis.datamap` | xrefs, rodata/data ownership, strings, initialized-data ledger, typed data units |
 | `n64dk.sdk` | libultra signature DB and matcher, microcode / audio library / compiler fingerprints |
 | `n64dk.assets.compress` | Yay0/Yaz0/MIO0/LZARI/deflate codecs, stream scanner |
+| `n64dk.assets.lzta` | EA type-1 decompression and exact stream reproduction from a recorded token recipe |
 | `n64dk.assets.loaders` | PI/ROM address tracing, (start,end) tables, DMA call sites -> asset candidates |
 | `n64dk.assets.gbi` | F3D/F3DEX/F3DEX2/S2DEX command decode, display-list walker |
 | `n64dk.assets.texture` | N64 texture formats, PNG export, texture detection |
@@ -43,6 +44,9 @@ and Mario Kart 64 (NKTE), located through `n64dk.fixtures` (roms.toml / N64DK_RO
 | `n64dk.match.results` | content-addressed historical observations, target validity and residual families |
 | `n64dk.operations` | project-script discovery, typed operation schema and shell-free invocation gateway |
 | `n64dk.match.provenance` | genuine-C and positive handwritten-assembly credit policy |
+| `n64dk.match.source_image` | link source-owned code and data spans with byte digests, native alignment and explicit address mappings |
+| `n64dk.match.binding_evidence` | compare the observed contents of pointer relocation sites across independently mapped views |
+| `n64dk.match.creditaudit`, `protoaudit`, `volatileaudit`, `pinaudit` | report source classes and ABI or symbol consistency for manifest review |
 | `n64dk.research` | source/finding quality audit before research is automated |
 | `n64dk.commands.*` | CLI subcommands (one module per area), registered with `@command` |
 
@@ -56,6 +60,11 @@ oracle. Doctor, matrices, family/TU sessions, source and assembly search, bounda
 winner integration and scheduling all retain content identities and emit non-applying
 transactions. Exactness remains defined only by a fresh comparison against current target
 bytes under an authoritative mapping.
+
+For an overlay that reads resident data, verify text against the raw overlay and check the
+data against a separately mapped view. Exact source linkage also requires an owner for each
+emitted section and evidence for each binding and alignment range. A successful link and a
+source-class audit answer distinct questions about the output and its provenance.
 
 ## Conventions
 * Pure functions over `bytes` + addresses; I/O only in commands. Every analysis returns

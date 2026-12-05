@@ -7,6 +7,7 @@ directories).
 """
 from __future__ import annotations
 
+import os
 import struct
 import tempfile
 import unittest
@@ -1691,6 +1692,18 @@ class ManifestTests(unittest.TestCase):
         again = split_flags(spec.manifest_flags().split(), "kmc")
         self.assertEqual((again.pipeline, again.symbols, again.flags), (spec.pipeline, spec.symbols, spec.flags))
 
+    def test_authentic_sn_asn64_flag_roundtrip(self):
+        spec = split_flags(["--assembler=sn-asn64", "-O2"], "kmc")
+        self.assertEqual(spec.pipeline, "kmc+sn-asn64")
+        self.assertEqual(spec.manifest_flags(), "--assembler=sn-asn64 -O2")
+
+    def test_authentic_sn_asn64_source_adapter(self):
+        from n64dk.match.pipeline import _sn_asn64_source
+        adapted = _sn_asn64_source(
+            '\t.version\t"01.01"\n\t.text\n\t.type f,@function\nf:\n\tj $31\n\t.size f,.-f\n\t.ident "GCC"\n'
+        )
+        self.assertEqual(adapted, b"\t.text\r\nf:\r\n\tj $31\r\n")
+
     def test_sweep_order(self):
         specs = sweep_specs(["kmc+builtin", "ido5.3"])
         self.assertEqual(specs[0].flags, ["-O2", "-G0", "-mips3", "-mgp32", "-mfp32"])
@@ -1808,3 +1821,37 @@ class MarioKartTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class SnPreprocessorFlagsTest(unittest.TestCase):
+    """The SN lane hands -D/-U/-I to the preprocessor step, never to cc1n64."""
+
+    def test_macro_and_include_flags_are_split_off(self):
+        from n64dk.match.pipeline import split_preprocessor_flags
+        cpp, cc1 = split_preprocessor_flags(["-DNAME=func_80001000", "-O2", "-I/x/inc", "-G0", "-UOLD", "-mips3"])
+        self.assertEqual(cpp, ["-DNAME=func_80001000", "-I/x/inc", "-UOLD"])
+        self.assertEqual(cc1, ["-O2", "-G0", "-mips3"])
+
+
+class LaneVariantTest(unittest.TestCase):
+    """What selects another compiler binary is part of the object cache identity."""
+
+    def test_the_cxx_switch_changes_the_sn_lane_identity(self):
+        from unittest import mock
+        from n64dk.match import pipeline
+        with tempfile.TemporaryDirectory() as tmp:
+            sn = Path(tmp) / "sn-gcc-2.8"
+            sn.mkdir()
+            (sn / "cc1pln64.exe").write_bytes(b"c++ front end")
+            cfg = mock.Mock()
+            cfg.toolchain.return_value = sn
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("N64DK_SN_CXX", None)
+                plain = pipeline._lane_variant(cfg, "sn")
+                os.environ["N64DK_SN_CXX"] = "1"
+                cxx = pipeline._lane_variant(cfg, "sn")
+                self.assertEqual(pipeline._lane_variant(cfg, "kmc+as"), "")
+        self.assertEqual(plain, "")
+        self.assertTrue(cxx.startswith("sn-cxx:1:"))
+        self.assertNotIn("missing", cxx)

@@ -551,9 +551,10 @@ def strict_block(verdict: verifymod.Verdict) -> dict:
 def _strict(ctx: Context, elf: Elf, spec: BuildSpec, vram: int, size: int, section_sizes) -> verifymod.Verdict:
     local = SymbolMap(dict(ctx.symbols))
     local.update(spec.symbols)
-    sizes = {name: int(value) for name, value in (section_sizes or {}).items()} or None
+    # the row's own declarations (--section-size=, --foreign-symbol=) are part of the recipe
+    sizes = {**spec.section_sizes, **{name: int(value) for name, value in (section_sizes or {}).items()}} or None
     return verifymod.strict_compare(elf, ctx.data, ctx.vram_to_rom, vram, size, local, dict(spec.section_bases),
-                                    sizes, ctx.function_starts)
+                                    sizes, ctx.function_starts, spec.foreign_symbols)
 
 
 def owned_bytes(ctx: Context, vram: int, size: int, strict: dict) -> dict:
@@ -778,8 +779,7 @@ def issue(ctx: Context, *, name: str, vram: int, size: int, source: Path, spec: 
     private copy of a donor tree whose relative includes must resolve; ``ctx.project`` is that
     copy) and name it ``source_name`` (its path in the tree)."""
     source = Path(source)
-    spec = BuildSpec(spec.pipeline, portable_flags(list(spec.flags), ctx.project), dict(spec.section_bases),
-                     dict(spec.symbols), list(spec.normalizer_args))
+    spec = spec.copy(flags=portable_flags(list(spec.flags), ctx.project))
     data = source.read_bytes()
     with tempfile.TemporaryDirectory(prefix="n64dk-receipt-") as tmp:
         if in_place:
@@ -793,8 +793,7 @@ def issue(ctx: Context, *, name: str, vram: int, size: int, source: Path, spec: 
         elf = ctx.build(staged, spec, Path(tmp) / "build")
     from .transplant import confirm_sections
     verdict, confirmed = confirm_sections(
-        lambda bases: _strict(ctx, elf, BuildSpec(spec.pipeline, list(spec.flags), bases, dict(spec.symbols),
-                                                   list(spec.normalizer_args)), vram, size, section_sizes),
+        lambda bases: _strict(ctx, elf, spec.copy(section_bases=bases), vram, size, section_sizes),
         elf, dict(spec.section_bases))
     if confirmed:                                           # placed by the unit's own data: recorded as such
         spec.section_bases.update(confirmed)

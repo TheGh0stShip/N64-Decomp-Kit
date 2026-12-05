@@ -37,6 +37,38 @@ def _rows(result):
 
 
 class InventoryTruthTests(unittest.TestCase):
+    def test_boundary_aware_uses_registered_image_and_excludes_called_fragment(self):
+        from n64dk.commands.autonomy import match_inventory
+        import struct
+
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            # A callable shared tail still is not an independently compilable C
+            # function: it consumes s0 without defining/saving it locally.
+            (root / "image.bin").write_bytes(struct.pack(">III", 0x8E020000,
+                                                               0x03E00008, 0))
+            (root / "functions.toml").write_text('''
+[[section]]
+vram = 0x80001000
+rom = 0
+size = 0xc
+functions = [
+  { name = "called_tail", vram = 0x80001000, size = 0xc }, # fragment
+]
+''')
+            (root / "n64dk.toml").write_text('''
+[images.main]
+path = "image.bin"
+vram_delta = 0x80001000
+catalogue = "functions.toml"
+''')
+            parser = argparse.ArgumentParser()
+            match_inventory.arguments(parser)
+            args = parser.parse_args(["--project", str(root), "--remaining",
+                                      "--boundary-aware", "--image", "main"])
+            result = match_inventory(args)
+            self.assertEqual(result["count"], 0)
+
     def test_missing_source_is_never_covered(self):
         with _project({"config/functions_game.toml": CATALOGUE,
                        "config/matching_game_kmc_units.tsv": "0x1000\t0x40\tsrc/does_not_exist.c\t-O2\n"}) as tmp:

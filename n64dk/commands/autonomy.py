@@ -105,14 +105,38 @@ def match_inventory(args):
         result["verification"] = verify_report
     if args.boundary_aware:
         mappings = dict(value.split("=", 1) for value in args.image_file)
+        # Logical images already have authoritative paths in the project
+        # registry.  Requiring callers to repeat every one with --image-file
+        # made --boundary-aware silently do nothing in the ordinary case.
+        from ..match import images as imagemod
+        try:
+            registry = imagemod.load_registry(Path(args.project).resolve())
+        except (ValueError, OSError):
+            registry = {}
+        for name, spec in registry.items():
+            mappings.setdefault(name, str(spec.path))
         for row in result["functions"]:
+            if args.image and row["image"] != args.image:
+                continue
             image_path = mappings.get(row["image"])
             if not image_path or row["state"] == "covered":
+                continue
+            catalogue_status = row.get("catalogue_status", "").lower()
+            if ("fragment" in catalogue_status or "fall" in catalogue_status or
+                    "invalid" in catalogue_status):
+                row["state"] = "excluded"; row["ownership_state"] = "fragment"
+                row["reason"] = "catalogue marks interval as fragment/fall-through/invalid"
+                row["entry_preflight"] = {
+                    "entry_status": "reject",
+                    "reason_codes": ["catalogue_fragment_status"],
+                    "confidence": 1.0,
+                    "call_target_evidence": [],
+                }
                 continue
             try:
                 evidence = preflight(image_path, from_inventory(row), row.get("catalogue_status", ""))
                 row["entry_preflight"] = evidence["entry_preflight"]
-                if evidence["entry_preflight"]["entry_status"] == "reject" and not evidence["entry_preflight"]["call_target_evidence"]:
+                if evidence["entry_preflight"]["entry_status"] == "reject":
                     row["state"] = "excluded"; row["ownership_state"] = "fragment"
                     row["reason"] = "CFG/prologue fragment evidence: " + ", ".join(evidence["entry_preflight"]["reason_codes"])
             except ValueError as error:
@@ -427,7 +451,7 @@ def _draft_missing_source(args, context_cache: ProjectContext, row: dict, check:
                                     compiler=recipe["pipeline"], context=context,
                                     family="ido" if recipe["pipeline"].startswith("ido") else "gcc",
                                     image=image.data, image_vram=delta)
-    if draft.status not in {"compiled", "exact"} or not draft.source_path:
+    if draft.status not in {"compiled", "exact", "exact-assumed"} or not draft.source_path:
         return {"ok": False, "state": "draft_failed", "reason": draft.error or draft.status,
                 "draft_status": draft.status, "jump_tables": draft.jump_tables,
                 "repairs": draft.repairs}

@@ -16,12 +16,15 @@ manifests, sources); nothing is hard-coded to one game.
 * **Data**: cross-references, `.data`/`.rodata` split and ownership, typed data units.
 * **Assets**: audio (libaudio banks, sequences, MIDI, libmus, VADPCM to WAV), graphics (F3D,
   F3DEX, F3DEX2, S2DEX display lists, textures to PNG, blob pools), compression (Yay0, Yaz0,
-  MIO0, LZARI, deflate, with encoders) and loader tracing.
+  MIO0, LZARI, deflate, and EA type-1 stream replay from an explicit compression recipe) and loader tracing.
 * **Matching**: build a C source with the original toolchain (KMC GCC, IDO 5.3/7.1, SN GCC),
   compare it relocated against the ROM with classified diffs, sweep pipelines and flags,
   re-verify whole manifests, diagnose the residual mechanism, explain GCC 2.7.x allocator
-  dumps, enforce provenance, relink at fixed addresses with receipt-bounded non-text ownership,
-  and use permutation only for the appropriate residual stage.
+  dumps, enforce provenance, and use permutation for bounded residual searches. Raw and composite
+  images can be verified together when an overlay references data from a resident image.
+* **Source linkage and review**: link declared code and data spans with explicit relocations,
+  compiler-owned tables and verified alignment. Audit the difference between byte equality,
+  genuine C, proven handwritten assembly, and unresolved source or data ownership.
 * **Autonomous tranches**: build interval-correct progress inventories, rank complete remaining
   functions, collect one-call context bundles, and distribute persistent matching sessions
   across functions while stopping exact winners independently.
@@ -30,7 +33,8 @@ manifests, sources); nothing is hard-coded to one game.
 
 ## Install
 
-Python 3.11 or newer. The only required dependency is `rabbitizer`.
+Python 3.11 or newer. Installation brings in `rabbitizer` for MIPS decoding and
+`pycparser` for C source analysis.
 
 ```bash
 git clone https://github.com/TheGh0stShip/N64-Decomp-Kit.git
@@ -148,6 +152,7 @@ export, and proof boundaries.
 | `assets-scan ROM [--out DIR] [--extract] [--verify]` | Compressed streams (with round-trip checks) and loader-referenced ROM ranges |
 | `match SRC --rom ROM [--addr VRAM] [--sweep]` | Build one source and compare it relocated against the ROM; sweep pipelines and flags |
 | `match-batch MANIFEST... --project DIR` | Rebuild and verify every unit of matching manifests in parallel |
+| `try-source SRC --rom ROM --rom-start OFFSET --size N --delta DELTA` | Check a single candidate in its own link coordinates. With `--record`, save a strict, provenance-checked match. |
 | `match-permute SRC --rom ROM --addr VRAM` | Permutation search scored by the relocated diff |
 | `match-iterate SRC --rom ROM --addr VRAM --size N` | Run one preflighted, session-persistent beam search over types, signedness, safe lifetimes, declaration order and bounded expression forms |
 | `match-session-start SRC --rom ROM ...` | Start a persistent standalone source-matching session |
@@ -299,6 +304,10 @@ These commands never grant match credit; strict byte identity stays the only cre
   an item as exact requires `--verify`.
 - `link-layout` and `decompile-project`: a hypothesis of the original link order, and a
   maintainable project generated from an export. Generating twice gives identical output.
+- `credit-audit` and `finish-audit` review credited source classes, C declarations, volatile
+  qualifiers, and symbol pins in an existing project's manifests. The audits report issues for
+  review alongside the strict build receipts.
+- `prototype-audit`, `volatile-audit`, and `pin-audit` report individual sources of disagreement.
 - `blind-check`: checks, at the moment it runs, that no forbidden source tree is reachable from a run's configuration, project or environment (paths, symlinks, byte copies); it cannot see a path computed inside a process, a network fetch or knowledge copied by hand. For enforcement during a run use `decompile-run --blind-forbid` or `--mode blind`.
 - `migrate --check`, `release-info`: schema and version compatibility of runs, stores and caches.
 - `doctor --host`: what is installed and what is missing.
@@ -331,6 +340,9 @@ report = survey.run(rom)["report"]
 * [docs/audio.md](docs/audio.md), [docs/graphics.md](docs/graphics.md),
   [docs/compression.md](docs/compression.md): assets
 * [docs/matching.md](docs/matching.md): toolchains, pipelines and matching
+* [GCC 2.8 source shapes](docs/gcc28-source-shapes.md) and
+  [Sydney 2000 lessons](docs/lessons-sydney2000.md) cover compiler behavior, overlay mapping,
+  source provenance, and evidence-driven matching.
 * [docs/autonomous-matching.md](docs/autonomous-matching.md): persistent matching jobs,
   usage, evidence, verification boundary and limitations
 * [docs/autonomous-tranches.md](docs/autonomous-tranches.md): interval inventories, context

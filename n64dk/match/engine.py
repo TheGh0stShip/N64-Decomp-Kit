@@ -31,6 +31,7 @@ class Target:
     auxiliary_delta: int | None = None
     auxiliary_path: str | None = None
     auxiliary_digest: str | None = None
+    auxiliary_error: str | None = None
 
     @classmethod
     def from_rom(cls, image: Rom, vram_delta: int | None = None) -> "Target":
@@ -44,12 +45,11 @@ class Target:
     def rom_to_vram(self, rom: int) -> int:
         return rom + self.delta
 
-    def data_image(self) -> tuple[bytes, Callable[[int], int]] | None:
-        """The companion selected by the caller, with its independent link mapping."""
-        if self.auxiliary_rom is None or self.auxiliary_delta is None:
-            return None
-        delta = self.auxiliary_delta
-        return self.auxiliary_rom, lambda vram: vram - delta
+    def data_image(self) -> tuple[bytes, Callable[[int], int]]:
+        """Use an independently anchored composite for initialized data, when available."""
+        if self.auxiliary_rom is not None and self.auxiliary_delta is not None:
+            return self.auxiliary_rom, lambda vram: vram - self.auxiliary_delta
+        return self.rom, self.vram_to_rom
 
 
 @dataclass
@@ -111,9 +111,8 @@ def match_source(source: Path, spec: BuildSpec, cfg: Config, target: Target, vra
                  function_starts: set[int] | None = None) -> Outcome:
     out = Outcome(name or str(source), vram or 0, size or 0, spec,
                   proof_required=strict_verification)
-    if target.auxiliary_rom is not None and target.auxiliary_delta is not None:
-        out.data_image = {"path": target.auxiliary_path,
-                          "sha256": target.auxiliary_digest or hashlib.sha256(target.auxiliary_rom).hexdigest(),
+    if target.auxiliary_path is not None:
+        out.data_image = {"path": target.auxiliary_path, "sha256": target.auxiliary_digest,
                           "vram_delta": f"0x{target.auxiliary_delta:X}"}
     try:
         obj = build(source, spec, cfg, workdir, includes)
@@ -191,6 +190,9 @@ def _compare_at(out: Outcome, elf: Elf, source: Path, spec: BuildSpec, target: T
                 out.defined[sym.name] = base + sym.value
     try:
         text = cmp.relocate(elf, ".text", res.bases, _with(syms, res.inferred_symbols))[:out.size]
+        if res.exact and len(text) < out.size:
+            # the owned range ends in the linker's alignment padding: the digest covers the range
+            text += bytes(out.size - len(text))
         out.digest = hashlib.sha256(text).hexdigest()
     except (KeyError, ValueError) as exc:
         out.digest = f"error: {exc}"
@@ -200,7 +202,14 @@ def _compare_at(out: Outcome, elf: Elf, source: Path, spec: BuildSpec, target: T
         from .verify import strict_compare
         out.proof = strict_compare(elf, target.rom, target.vram_to_rom, vram, size, declared_syms,
                                    spec.section_bases, section_sizes, function_starts,
+                                   spec.foreign_symbols, accept_alignment_padding=True,
                                    data_image=target.data_image())
+        if target.auxiliary_path is not None and out.proof.sections:
+            out.proof.notes.append(f"initialized sections compared from {target.auxiliary_path} "
+                                   f"(sha256 {target.auxiliary_digest})")
+        elif target.auxiliary_error is not None and out.proof.sections:
+            out.proof.notes.append(f"optional composite data image was rejected: "
+                                   f"{target.auxiliary_error}")
 
 
 def _with(syms: symmod.SymbolMap, extra: dict[str, int]) -> symmod.SymbolMap:
@@ -377,8 +386,7 @@ def manifest_row(outcome: Outcome, project: Path, source: Path, target: Target, 
     """BattleTanx-style ``ROM_START SIZE SOURCE FLAGS SHA256`` row for an exact outcome."""
     if not outcome.exact:
         raise ValueError("manifest rows require a strictly verified exact outcome")
-    spec = BuildSpec(outcome.spec.pipeline, list(outcome.spec.flags), dict(outcome.spec.section_bases),
-                     dict(outcome.spec.symbols), list(outcome.spec.normalizer_args))
+    spec = outcome.spec.copy()
     res = outcome.result
     for k, v in (res.bases if res else {}).items():
         if k != ".text":

@@ -112,7 +112,7 @@ class GenerateTests(unittest.TestCase):
         self.assertEqual(status["main/f1"][12], "present")
         verify = files["tools/verify.sh"].decode()
         self.assertIn("--pipeline kmc+as '--flags=-O2 -G0'", verify)
-        self.assertIn("unit exact main__f7 donors/main/src/Lib --image-name main --addr 800004C0 --size 20", verify)
+        self.assertIn("unit exact main__f7 donors/main/src/Lib --image-name main --addr 800004C0 --size 0x20", verify)
         self.assertIn("'--flags=-O2 -Iinclude'", verify)
         self.assertNotIn("main__f5", verify)                                  # raw units are extracted, not verified
         self.assertIn("verify-receipt receipts/main/f1-80000400.json --source src/main/f1.c", files["tools/verify_receipts.sh"].decode())

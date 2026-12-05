@@ -203,7 +203,7 @@ class RepairTest(unittest.TestCase):
 
 
 class MappingTest(unittest.TestCase):
-    def test_composite_delta_disagreement_fails_closed(self):
+    def test_explicit_image_and_delta_override_different_inventory_mapping(self):
         args = Namespace(project=".", addr=0x800A2078, size=0xF8,
                          image="overlay_2_composite.z64", image_name=None,
                          vram_delta=0x80000000)
@@ -215,7 +215,24 @@ class MappingTest(unittest.TestCase):
                    return_value={"selected": {"offset": 0xA2C78,
                                                 "authority": "anchored-composite-region"},
                                  "linked_vram": "0x800A2078", "linked_base": "0x8008B8E0"}):
-            with self.assertRaisesRegex(ValueError, "conflicts|project mapping"):
+            mapping = _draft_mapping(args)
+        self.assertEqual(mapping["authority"], "explicit-image-delta")
+        self.assertEqual(mapping["selected_offset"], "0xA2078")
+        self.assertEqual(mapping["vram_delta"], "0x80000000")
+
+    def test_named_image_delta_disagreement_fails_closed(self):
+        args = Namespace(project=".", addr=0x800A2078, size=0xF8,
+                         image="overlay_2_composite.z64", image_name="overlay2",
+                         vram_delta=0x80000000)
+        row = {"id": "target", "image": "overlay2", "vram": "0x800A2078", "size": 0xF8,
+               "section_vram": "0x8008B8E0", "section_size": 0x32000}
+        with patch("n64dk.match.inventory.build", return_value={"functions": [row]}), \
+             patch("n64dk.match.layout.from_inventory", return_value=object()), \
+             patch("n64dk.match.layout.resolve_image_map",
+                   return_value={"selected": {"offset": 0xA2C78,
+                                                "authority": "anchored-composite-region"},
+                                 "linked_vram": "0x800A2078", "linked_base": "0x8008B8E0"}):
+            with self.assertRaisesRegex(ValueError, "project mapping"):
                 _draft_mapping(args)
 
     def test_canonical_composite_delta_records_authority(self):

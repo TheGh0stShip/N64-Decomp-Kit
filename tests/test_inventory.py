@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import struct
 import tempfile
 import unittest
@@ -130,6 +131,8 @@ functions = [
             rows = {row["name"]: row for row in inventory.build(root)["functions"]}
             self.assertNotEqual(rows["second"]["state"], "remaining")
             self.assertEqual(rows["second"].get("owner"), "src/second.c")
+            self.assertEqual(rows["second"]["section_rom"], "0x1000")
+            self.assertEqual(rows["second"]["rom"], "0x1010")
             self.assertEqual(rows["third"]["state"], "remaining")       # no longer claimed by the shifted row
             self.assertEqual(rows["first"]["state"], "remaining")
 
@@ -219,6 +222,29 @@ functions = [
             collisions = physical_collisions(composite_path, layout, mapping, rows)
             self.assertEqual(collisions[0]["owner"], "linked_duplicate")
 
+    def test_composite_sibling_cannot_redirect_a_different_logical_image(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            raw_path = root / "overlay_2.z64"
+            composite_path = root / "overlay_2_composite.z64"
+            layout = Layout("resident", 0x1000, 0x80000400, 0x100,
+                            0x80000410, 12)
+            resident_code = struct.pack(">III", 0x24020001, 0x03E00008, 0)
+            overlay_code = struct.pack(">III", 0x24020002, 0x03E00008, 0)
+            raw = bytearray(0x1100)
+            raw[0x1010:0x101C] = overlay_code
+            raw_path.write_bytes(raw)
+            composite = bytearray(0x4000)
+            composite[0x1010:0x101C] = resident_code
+            composite[0x2010:0x201C] = overlay_code
+            composite_path.write_bytes(composite)
+
+            mapping = resolve_image_map(composite_path, layout)
+            self.assertEqual(mapping["selected"]["authority"], "raw-overlay")
+            self.assertEqual(mapping["selected"]["offset"], 0x1010)
+            self.assertEqual(mapping["selected"]["digest"], hashlib.sha256(resident_code).hexdigest())
+            self.assertIsNone(mapping["image_region"]["offset"])
+
     def test_shifted_composite_entry_analysis_uses_linked_vram(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
@@ -299,6 +325,102 @@ segments:
                           report["entry_preflight"]["reason_codes"])
             with self.assertRaisesRegex(ValueError, "entry preflight"):
                 preflight(fragment, layout, strict_entry=True)
+
+    def test_ra_only_epilogue_fragment_is_not_a_leaf(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            # A short shared tail may perform useful work before restoring only
+            # $ra.  The incoming $ra itself is ABI-defined, so merely tracking
+            # read-before-definition used to misclassify this as a valid leaf.
+            fragment = root / "ra-tail.bin"
+            fragment.write_bytes(struct.pack(
+                ">IIIIII",
+                0x3C038008,  # lui v1, 0x8008
+                0x94630000,  # lhu v1, 0(v1)
+                0xA7830000,  # sh v1, 0(gp)
+                0x8FBF0010,  # lw ra, 0x10(sp), with no save/allocation here
+                0x03E00008,  # jr ra
+                0x27BD0018,  # addiu sp, sp, 0x18
+            ))
+            layout = Layout("main", 0, 0x80000000, 24, 0x80000000, 24)
+            report = preflight(fragment, layout)
+            evidence = report["entry_preflight"]
+            self.assertEqual(evidence["entry_status"], "reject")
+            self.assertIn("saved_register_restore_without_save", evidence["reason_codes"])
+            self.assertIn("epilogue_without_prologue", evidence["reason_codes"])
+            self.assertEqual(evidence["saved_register_restores"], [31])
+
+    def test_shared_tail_call_does_not_hide_inherited_ra_restore(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            fragment = root / "calling-ra-tail.bin"
+            fragment.write_bytes(struct.pack(
+                ">IIIIIIII",
+                0x3C038008,  # useful shared-tail work
+                0x94630000,
+                0x0C000100,  # jal 0x80000400
+                0x00000000,  # delay slot
+                0x8FBF0010,  # inherited lw ra, 0x10(sp)
+                0x27BD0018,  # inherited frame release
+                0x03E00008,
+                0x00000000,
+            ))
+            layout = Layout("main", 0, 0x80000000, 32, 0x80000000, 32)
+            evidence = preflight(fragment, layout)["entry_preflight"]
+            self.assertEqual(evidence["entry_status"], "reject")
+            self.assertIn("saved_register_restore_without_save", evidence["reason_codes"])
+            self.assertEqual(evidence["saved_register_restores"], [31])
+
+    def test_branch_does_not_hide_saved_register_live_in(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / "branch_then_live_in.bin"
+            # bne v1,v0,target; nop; addu a0,s0,zero; jr ra; nop
+            path.write_bytes(struct.pack(">IIIII", 0x14620001, 0,
+                                         0x02002021, 0x03E00008, 0))
+            layout = Layout("main", 0, 0x80000000, 20, 0x80000000, 20)
+            evidence = preflight(path, layout)["entry_preflight"]
+            self.assertEqual(evidence["entry_status"], "reject")
+            self.assertIn(16, evidence["saved_register_live_ins"])
+            self.assertIn("saved_register_read_before_definition", evidence["reason_codes"])
+
+    def test_shared_epilogue_frame_allocation_is_rejected(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / "allocated_frame_tail_jump.bin"
+            # addiu sp,-0x18; sw ra,0x14(sp); j 0x80000100; nop
+            path.write_bytes(struct.pack(">IIII", 0x27BDFFE8, 0xAFBF0014,
+                                         0x08000040, 0))
+            layout = Layout("main", 0, 0x80000000, 16, 0x80000000, 16)
+            evidence = preflight(path, layout)["entry_preflight"]
+            self.assertEqual(evidence["entry_status"], "reject")
+            self.assertTrue(evidence["frame_allocation_without_release"])
+            self.assertIn("frame_allocation_without_release", evidence["reason_codes"])
+
+    def test_external_tail_jump_before_later_epilogue_is_rejected(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / "tail_before_local_epilogue.bin"
+            # The later local epilogue does not balance the path that jumps
+            # out through a shared epilogue while its frame is still live.
+            path.write_bytes(struct.pack(">IIIIII", 0x27BDFFE8,
+                                         0x08000040, 0,
+                                         0x27BD0018, 0x03E00008, 0))
+            layout = Layout("main", 0, 0x80000000, 24, 0x80000000, 24)
+            evidence = preflight(path, layout)["entry_preflight"]
+            self.assertEqual(evidence["entry_status"], "reject")
+            self.assertTrue(evidence["tail_jump_before_frame_release"])
+            self.assertIn("tail_jump_before_frame_release", evidence["reason_codes"])
+
+    def test_nonleaf_without_ra_preservation_is_rejected(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / "call_without_ra_save.bin"
+            # jal helper; nop; j tail; nop.  Both calls rely on an inherited
+            # caller frame because this interval never preserves its own ra.
+            path.write_bytes(struct.pack(">IIII", 0x0C000040, 0,
+                                         0x08000080, 0))
+            layout = Layout("main", 0, 0x80000000, 16, 0x80000000, 16)
+            evidence = preflight(path, layout)["entry_preflight"]
+            self.assertEqual(evidence["entry_status"], "reject")
+            self.assertTrue(evidence["call_without_ra_preservation"])
+            self.assertIn("call_without_ra_preservation", evidence["reason_codes"])
 
     def test_registry_resolves_legacy_tranche_store(self):
         class Outcome:

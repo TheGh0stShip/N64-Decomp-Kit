@@ -110,10 +110,22 @@ def loaded_sections(elf: Elf) -> list[str]:
 def strict_compare(elf: Elf, rom: bytes, vram_to_rom, text_vram: int, size: int, symbols: SymbolMap,
                    bases: dict[str, int] | None = None, section_sizes: dict[str, int] | None = None,
                    function_starts: set[int] | None = None,
-                   *, data_image: tuple[bytes, Callable[[int], int]] | None = None) -> Verdict:
-    """Use declared addresses and an optional independently mapped companion for absent data."""
+                   foreign_names: set[str] | frozenset[str] | None = None,
+                   accept_alignment_padding: bool = False,
+                   data_image: tuple[bytes, Callable[[int], int]] | None = None) -> Verdict:
+    """``bases`` holds declared section bases only; ``symbols`` declared symbols only.
+    ``foreign_names`` are address-spelled names declared (``--foreign-symbol=``) to come from
+    another address space; their declared address need not be the one the name spells.
+    ``accept_alignment_padding`` is for verifying a manifest row whose size counts the zero words
+    between two objects: a unit shorter than ``size`` by whole zero words (fewer than 16 bytes) is
+    then the whole unit.  Callers that can report a true size instead (the agent tools release the
+    padding and say so) leave it off."""
     declared = dict(bases or {})
-    declared[".text"] = text_vram
+    # ``text_vram`` says where the bytes are read; a declared ``.text`` base says where the unit was
+    # linked.  They differ for a unit of a nested overlay catalogued in its container's coordinates
+    # (manifest ``--section-base=.text:ADDR``): internal ``j`` targets and local-symbol relocations
+    # encode the linked address, so the declaration wins.
+    declared.setdefault(".text", text_vram)
     # Strip name-derived pseudo-symbols before *any* dependency or base analysis.
     syms = symbols.explicit()
     have = cmp.complete_bases(elf, ".text", declared, syms)
@@ -130,7 +142,7 @@ def strict_compare(elf: Elf, rom: bytes, vram_to_rom, text_vram: int, size: int,
     need_symbols = {r.symbol for r in relocations if r.section is None and r.symbol
                     and syms.resolve(r.symbol) is None}
     if need_sections or need_symbols:
-        new_bases, new_symbols = cmp.infer_from_rom(elf, target, text_vram, have, syms, True)
+        new_bases, new_symbols = cmp.infer_from_rom(elf, target, have[".text"], have, syms, True)
         for name in sorted(need_sections):
             if name in new_bases:
                 have[name] = new_bases[name]
@@ -152,9 +164,18 @@ def strict_compare(elf: Elf, rom: bytes, vram_to_rom, text_vram: int, size: int,
         result.notes.append(f"relocation: {error}")
         return result
     body = text[:size]
-    result.text_equal = body == target and not any(text[size:])
-    result.first_diff = _first_diff(body, target)
-    if len(text) < size:
+    # The owned range may end in the linker's alignment padding (the next object starts on a 16-byte
+    # boundary): an object shorter than the range by fewer than 16 bytes, all zero in the image, is
+    # the whole unit.
+    # Whole words only: the padding is the assembler's nop fill, never a fraction of an instruction.
+    padded = accept_alignment_padding and len(text) < size and size - len(text) < 16 \
+        and (size - len(text)) % 4 == 0 \
+        and len(text) % 4 == 0 and not any(target[len(text):]) and body == target[:len(text)]
+    result.text_equal = padded or (body == target and not any(text[size:]))
+    result.first_diff = None if result.text_equal else _first_diff(body, target)
+    if padded:
+        result.notes.append(f"the last {size - len(text)} byte(s) of the range are zero alignment padding")
+    elif len(text) < size:
         result.notes.append(f"compiled .text is {len(text)} bytes, target is {size}")
     elif any(text[size:]):
         result.notes.append("compiled .text continues with non-zero bytes past the owned size")
@@ -179,8 +200,25 @@ def strict_compare(elf: Elf, rom: bytes, vram_to_rom, text_vram: int, size: int,
         spelled = ADDRESS_NAME.fullmatch(name)
         address = syms.resolve(name)
         if spelled and address is not None and address != int(spelled.group(1), 16):
-            result.conflicts.append(f"{name} resolves to 0x{address:08X}, not the address its name spells: "
-                                    "wrong symbol or wrong addend")
+            if name in (foreign_names or ()):
+                # accepted by declaration; said in the verdict so a receipt shows every such binding
+                result.notes.append(f"foreign name {name} is bound to 0x{address:08X} by declaration")
+            else:
+                result.conflicts.append(f"{name} resolves to 0x{address:08X}, not the address its name spells: "
+                                        "wrong symbol or wrong addend")
+
+    # A declared linked base that differs from the catalogue address moves every data read by the
+    # same amount.  Text-relative relocations (an internal ``j``, a jump-table entry) encode the
+    # linked base and so corroborate it once the bytes compare equal; a unit without any has a base
+    # nothing in its own bytes confirms.  That is said, not refused: the declaration then rests on
+    # the other units of the same overlay.
+    if have[".text"] != text_vram:
+        internal = any(r.section == text_section.name for r in relocations) or any(
+            r.section == text_section.name
+            for name in cmp.COMPARED for r in (cmp.relocations(elf, name) if cmp.find_section(elf, name) else []))
+        if not internal:
+            result.notes.append(f"declared .text base 0x{have['.text']:08X} is not corroborated by any "
+                                "text-relative relocation of this unit")
 
     data_ok, limits = True, section_sizes or {}
     compared = set()
@@ -216,7 +254,10 @@ def strict_compare(elf: Elf, rom: bytes, vram_to_rom, text_vram: int, size: int,
                 result.sections.append(row)
                 continue
             owned = limits.get(name, len(data))
-            data_rom, offset = cmp.section_reference(rom, vram_to_rom, base, owned, data_image)
+            # a unit linked at another base than its catalogue address (declared ``.text``) has its
+            # data in the same linked coordinates: read it through the unit's own mapping
+            address = base - (have[".text"] - text_vram)
+            data_rom, offset = cmp.section_reference(rom, vram_to_rom, address, owned, data_image)
             row.update(base=f"0x{base:08X}", compared=owned, base_assumed=assumed)
             if offset < 0 or offset + owned > len(data_rom):
                 # the image does not hold these bytes (a range found by code density ends before

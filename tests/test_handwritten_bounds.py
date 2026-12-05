@@ -111,6 +111,28 @@ class HandwrittenReasonTest(unittest.TestCase):
         self.assertEqual(f.kind, "asm")
         self.assertEqual(f.reasons, ["callee_saved_clobbered"])
 
+    def test_a_piece_cut_from_the_middle_of_a_function_is_not_hand_written(self):
+        """Shape-only reasons (no frame, a saved register written, a branch leaving) with ordinary
+        fall-through code before the start: a boundary error, not assembly source."""
+        before = [addiu(SP, SP, -24), sw(S0, 16, SP), sw(RA, 20, SP), move(S0, A0)]      # the real function's head
+        piece = [addiu(S0, S0, 1), br(5, S0, ZERO, BASE + 0x14, BASE + 0x40), NOP, move(V0, S0)]
+        img = image(before + piece + [0, 0])
+        cut = fn.Function(BASE + 0x10, BASE + 0x20, BASE + 0x20)
+        fn.classify(img, cut)
+        self.assertNotEqual(cut.kind, "asm")
+        self.assertEqual(cut.reasons, [])
+        self.assertIn("fragment_suspect", cut.flags)
+        # the same instructions right after a return are a routine of their own: still hand-written
+        after_return = image([JR_RA, NOP] + piece + [0, 0])
+        own = fn.Function(BASE + 8, BASE + 0x18, BASE + 0x18)
+        fn.classify(after_return, own)
+        self.assertEqual(own.kind, "asm")
+        # and an instruction no compiler emits keeps the classification wherever it starts
+        privileged = image(before + [mtc0(A0, 12), JR_RA, NOP] + [0, 0])
+        handler = fn.Function(BASE + 0x10, BASE + 0x1C, BASE + 0x1C)
+        fn.classify(privileged, handler)
+        self.assertEqual(handler.kind, "asm")
+
     def test_return_address_kept_in_another_register(self):
         f = classified([move(T5, RA), jal(BASE + 0x100), NOP, R(T5, 0, 0, 0, 8), NOP])
         self.assertEqual(f.kind, "asm")

@@ -213,9 +213,31 @@ def _draft_mapping(args) -> dict | None:
         row, resolved, catalogue, linked = resolved_rows[0]
         canonical_delta = linked - resolved["selected"]["offset"]
         if canonical_delta != args.vram_delta:
-            raise ValueError(f"explicit vram_delta 0x{args.vram_delta:X} selects file offset "
-                             f"0x{args.addr - args.vram_delta:X}, but project mapping selects "
-                             f"0x{resolved['selected']['offset']:X} (delta 0x{canonical_delta:X})")
+            # The image is a required positional argument to m2c-draft.  When the caller also
+            # supplies its coordinate system explicitly, those two pieces of direct evidence
+            # must take precedence over a different inventory image's canonical mapping.  This
+            # is common for analysis ROMs which retain a 0x1000 cartridge header while the
+            # inventory's resident image is the headerless expanded segment.  An image-name is
+            # an explicit request for canonical inventory coordinates and therefore remains
+            # fail-closed on disagreement.
+            if getattr(args, "image_name", None):
+                raise ValueError(f"explicit vram_delta 0x{args.vram_delta:X} selects file offset "
+                                 f"0x{args.addr - args.vram_delta:X}, but project mapping selects "
+                                 f"0x{resolved['selected']['offset']:X} (delta 0x{canonical_delta:X})")
+            explicit_offset = args.addr - args.vram_delta
+            catalogue_base = int(row["section_vram"], 0)
+            linked_base = int(resolved.get("linked_base") or row["section_vram"], 0)
+            args._catalogue_addr = catalogue
+            args._coordinate_transform = {
+                "catalogue_base": catalogue_base,
+                "catalogue_end": catalogue_base + int(row["section_size"]),
+                "shift": catalogue_base - linked_base,
+            }
+            return {"authority": "explicit-image-delta",
+                    "selected_offset": f"0x{explicit_offset:X}",
+                    "vram_delta": f"0x{args.vram_delta:X}", "inventory_id": row.get("id"),
+                    "image": row["image"], "catalogue_vram": f"0x{catalogue:X}",
+                    "linked_vram": f"0x{args.addr:X}"}
         catalogue_base = int(row["section_vram"], 0)
         linked_base = int(resolved.get("linked_base") or row["section_vram"], 0)
         args._catalogue_addr = catalogue

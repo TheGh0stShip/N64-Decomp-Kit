@@ -5,6 +5,7 @@ Pipelines
     kmc+builtin  KMC GCC -S -> built-in normalizer -> KMC GNU as
     kmc+as       KMC GCC -S -> KMC GNU as (assembler reordering left on)
     kmc+asn64    KMC GCC -S -> ASN64-compatible converter -> modern GNU as --no-pad-sections
+    kmc+sn-asn64 KMC GCC -S -> authentic SN ASN64 2.81 -> psyq-obj-parser (via wibo)
     kmc+atload   KMC GCC -S -> integer symbol loads expanded through $at -> KMC GNU as (an assembler
                  variant seen in retail code that no installed assembler reproduces)
     kmc+atmacro  kmc+atload, and comparisons that only feed a branch rewritten as branch macros (which
@@ -19,7 +20,12 @@ Pipelines
     sn           host cpp -> SN cc1n64 -> asn64.exe -> psyq-obj-parser (via wibo)
 
 Pseudo flags understood in flag lists (manifest conventions):
-    --section-base=SECTION:ADDR  --symbol=NAME:ADDR  --assembler=asn64|normalizer
+    --section-base=SECTION:ADDR  --symbol=NAME:ADDR  --assembler=asn64|sn-asn64|normalizer
+    --section-size=SECTION:SIZE  bytes of a data section the unit owns (object padding beyond it
+                                 must be zero and is not compared)
+    --foreign-symbol=NAME:ADDR   as --symbol=, for an address-spelled name that belongs to another
+                                 address space (donor source, a nested overlay's catalogue): the
+                                 strict proof does not require ADDR to be the address NAME spells
     --normalizer-NAME            forwarded to the normalizer hook as --NAME
 """
 from __future__ import annotations
@@ -40,7 +46,7 @@ from pathlib import Path
 from . import asn64, custom_pipeline, normalize
 from .toolchain import Config
 
-PIPELINES = ("kmc+hook", "kmc+builtin", "kmc+as", "kmc+asn64", "kmc+atload", "kmc+atmacro", "kmc+asg", "kmc+gas",
+PIPELINES = ("kmc+hook", "kmc+builtin", "kmc+as", "kmc+asn64", "kmc+sn-asn64", "kmc+atload", "kmc+atmacro", "kmc+asg", "kmc+gas",
              "ido5.3", "ido7.1", "sn", "as", "gnu-as", "rsp-as")
 TOOLCHAIN_OF = {"ido5.3": "ido53", "ido7.1": "ido71", "sn": "sn"}
 _CACHE_LOCK = threading.RLock()
@@ -128,16 +134,35 @@ class BuildSpec:
     section_bases: dict[str, int] = field(default_factory=dict)
     symbols: dict[str, int] = field(default_factory=dict)
     normalizer_args: list[str] = field(default_factory=list)
+    # names bound by ``--foreign-symbol=``: address-spelled names from source written in another
+    # address space (a donor project's ``D_803AD994``, a nested overlay's catalogue name)
+    foreign_symbols: set[str] = field(default_factory=set)
+    # ``--section-size=SECTION:SIZE``: bytes of a data section the unit owns (its object may end in
+    # alignment padding where the image already holds the next unit's data)
     section_sizes: dict[str, int] = field(default_factory=dict)
+
+    def copy(self, **changes) -> "BuildSpec":
+        """An independent copy (containers copied), with ``changes`` replacing fields.  Use this
+        instead of constructing a BuildSpec field by field: a positional copy silently drops
+        every field added later (``foreign_symbols``, ``section_sizes``)."""
+        values = {"pipeline": self.pipeline, "flags": list(self.flags),
+                  "section_bases": dict(self.section_bases), "symbols": dict(self.symbols),
+                  "normalizer_args": list(self.normalizer_args),
+                  "foreign_symbols": set(self.foreign_symbols), "section_sizes": dict(self.section_sizes)}
+        values.update(changes)
+        return BuildSpec(**values)
 
     def manifest_flags(self) -> str:
         """Flag column for a BattleTanx-style manifest row."""
         out = []
-        if self.pipeline == "kmc+asn64":
-            out.append("--assembler=asn64")
-        out += [f"--section-base={k}:0x{v:08X}" for k, v in self.section_bases.items() if k != ".text"]
+        if self.pipeline in ("kmc+asn64", "kmc+sn-asn64"):
+            out.append("--assembler=" + ("sn-asn64" if self.pipeline == "kmc+sn-asn64" else "asn64"))
+        # ``.text`` is in section_bases only when the row declared it (a nested overlay's linked
+        # address); it must survive regeneration, or the regenerated row verifies another program
+        out += [f"--section-base={k}:0x{v:08X}" for k, v in self.section_bases.items()]
         out += [f"--section-size={k}:0x{v:X}" for k, v in self.section_sizes.items()]
-        out += [f"--symbol={k}:0x{v:08X}" for k, v in self.symbols.items()]
+        out += [f"--{'foreign-' if k in self.foreign_symbols else ''}symbol={k}:0x{v:08X}"
+                for k, v in self.symbols.items()]
         out += [f"--normalizer-{a.lstrip('-')}" for a in self.normalizer_args]
         return " ".join(out + self.flags)
 
@@ -148,16 +173,22 @@ def split_flags(flags: list[str], pipeline: str) -> BuildSpec:
         if flag.startswith("--section-base="):
             sec, addr = flag.split("=", 1)[1].split(":", 1)
             spec.section_bases[sec] = int(addr, 0)
-        elif flag.startswith("--section-size="):
-            section, size = flag.split("=", 1)[1].split(":", 1)
-            spec.section_sizes[section] = int(size, 0)
         elif flag.startswith("--symbol="):
             name, addr = flag.split("=", 1)[1].split(":", 1)
             spec.symbols[name] = int(addr, 0)
+        elif flag.startswith("--section-size="):
+            sec, size = flag.split("=", 1)[1].split(":", 1)
+            spec.section_sizes[sec] = int(size, 0)
+        elif flag.startswith("--foreign-symbol="):
+            name, addr = flag.split("=", 1)[1].split(":", 1)
+            spec.symbols[name] = int(addr, 0)
+            spec.foreign_symbols.add(name)
         elif flag.startswith("--assembler="):
             lane = flag.split("=", 1)[1]
             if lane == "asn64":
                 spec.pipeline = "kmc+asn64"
+            elif lane == "sn-asn64":
+                spec.pipeline = "kmc+sn-asn64"
             elif lane != "normalizer":
                 raise BuildError(f"unsupported assembler lane {lane!r}")
         elif flag.startswith("--normalizer-"):
@@ -191,6 +222,22 @@ def _diagnostic(text: str, head: int = 600, tail: int = 400) -> str:
     if len(text) <= head + tail + 40:
         return text
     return f"{text[:head]}\n[... {len(text) - head - tail} characters ...]\n{text[-tail:]}"
+
+
+def _sn_asn64_source(source: str) -> bytes:
+    """Adapt KMC's otherwise-compatible GNU assembly to authentic ASN64 input.
+
+    ASN64 rejects ELF metadata directives and expects DOS line endings.  The
+    removed directives describe the relocatable object; they do not emit text
+    or data and the PsyQ-to-ELF converter reconstructs the corresponding ELF
+    metadata from the LNK object.
+    """
+    kept = []
+    for line in source.splitlines():
+        if re.match(r"^[ \t]*\.(?:version|type|size|ident)(?:[ \t]|$)", line):
+            continue
+        kept.append(line)
+    return ("\r\n".join(kept) + "\r\n").encode()
 
 
 def _run(argv, cwd, env=None, stdin=None, retries: int = 0, timeout: float | None = None):
@@ -418,10 +465,33 @@ def _compiler_digest(cfg: Config, pipeline: str) -> str:
     if pipeline == "kmc+asn64":
         gas = cfg.gnu_as()
         if gas and Path(gas[0]).is_file(): digest.update(_file_digest(Path(gas[0])))
+    if pipeline == "kmc+sn-asn64":
+        sn = cfg.toolchain("sn")
+        if sn:
+            for name in ("wibo", "asn64.exe", "psyq-obj-parser"):
+                digest.update(_file_digest(sn / name))
     if pipeline == "kmc+gas":
         gas29 = cfg.gas29()
         if gas29 is not None: digest.update(_file_digest(gas29))
     return digest.hexdigest()
+
+
+def _lane_variant(cfg: Config, pipeline: str) -> str:
+    """Whatever outside the flags selects a different compiler binary for a lane.
+
+    ``N64DK_SN_CXX`` switches the ``sn`` lane from ``cc1n64.exe`` to the C++ front end
+    (``cc1pln64.exe``, or ``gcc2.8.1pm/cc1plus`` for the value ``pm``).  It is not a flag and the
+    alternate binaries are not in the profile's required set, so without this the object cache
+    returned the C compiler's object to a C++ build of the same source (and the reverse)."""
+    if pipeline != "sn":
+        return ""
+    mode = os.environ.get("N64DK_SN_CXX") or ""
+    if not mode:
+        return ""
+    sn = cfg.toolchain("sn")
+    binary = None if sn is None else (sn.parent / "gcc2.8.1pm" / "cc1plus" if mode == "pm" else sn / "cc1pln64.exe")
+    digest = _file_digest(binary).hex() if binary is not None and binary.is_file() else "missing"
+    return f"sn-cxx:{mode}:{digest}"
 
 
 def toolchain_digest(cfg: Config, pipeline: str) -> str:
@@ -478,8 +548,7 @@ def include_closure_digest(source: Path, spec: BuildSpec, cfg: Config,
     """Public dependency identity used by tests and verification receipts."""
     # Defines are already represented separately in the object identity.  Feed command-line
     # -D values through the same parser so computed includes still resolve here.
-    enriched = BuildSpec(spec.pipeline, [*spec.flags, *(defines or [])], dict(spec.section_bases),
-                         dict(spec.symbols), list(spec.normalizer_args))
+    enriched = spec.copy(flags=[*spec.flags, *(defines or [])])
     return dependency_digest(source, enriched, cfg, includes)
 
 
@@ -568,6 +637,7 @@ def build(source: Path, spec: BuildSpec, cfg: Config, workdir: Path,
         "section_bases": spec.section_bases, "defines": defines or [],
         "includes": dependency_digest(source, spec, cfg, includes),
         "compiler": _compiler_digest(cfg, pipe),
+        "variant": _lane_variant(cfg, pipe),
         "normalizer_hook": normalizer_digest, "pipeline_code": pipeline_code},
         sort_keys=True)
     cache_key = hashlib.sha256(identity.encode()).hexdigest()
@@ -624,6 +694,15 @@ def build(source: Path, spec: BuildSpec, cfg: Config, workdir: Path,
             text = asn64.convert(raw.read_text(errors="replace"), disabled, enabled,
                                  spec.section_bases)
             _run([gas[0], *asn64.GNU_AS_FLAGS, "-", "-o", obj], unit_dir, env=gas[1], stdin=text)
+            return retain()
+        if pipe == "kmc+sn-asn64":
+            sn = cfg.toolchain("sn")
+            if sn is None:
+                raise BuildError("SN ASN64 toolchain not found")
+            adapted, psyq = Path(f"{stem}.sn.s"), Path(f"{stem}.obj")
+            adapted.write_bytes(_sn_asn64_source(raw.read_text(errors="replace")))
+            _run([sn / "wibo", sn / "asn64.exe", "-o", psyq, adapted], unit_dir)
+            _run([sn / "psyq-obj-parser", psyq, "-b", "-n", "-o", obj], unit_dir)
             return retain()
         asm = raw
         if pipe == "kmc+hook":
@@ -683,7 +762,11 @@ def build(source: Path, spec: BuildSpec, cfg: Config, workdir: Path,
         if sn is None:
             raise BuildError("SN GCC 2.8 toolchain not found")
         pre, asm, psyq = Path(f"{stem}.i"), Path(f"{stem}.s"), Path(f"{stem}.obj")
-        _run(["gcc", "-E", "-P", "-undef", "-D__GNUC__=2", "-D__GNUC_MINOR__=8", *inc, source, "-o", pre], unit_dir)
+        # cc1n64 is the compiler proper: macro and include options belong to the preprocessor step
+        # (a row's -DNAME=value otherwise stops the build with "Invalid option")
+        cpp_flags, private_flags = split_preprocessor_flags(private_flags)
+        _run(["gcc", "-E", "-P", "-undef", "-D__GNUC__=2", "-D__GNUC_MINOR__=8", *cpp_flags, *inc, source, "-o", pre],
+             unit_dir)
         if os.environ.get("N64DK_SN_CXX") == "pm":
             _run([sn.parent / "gcc2.8.1pm" / "cc1plus", "-quiet", *private_flags, pre, "-o", asm], unit_dir)
             import re as _re

@@ -23,6 +23,7 @@ The blocks use shell variables; set the ones a block mentions:
 | `CANDIDATE` | a candidate C file |
 | `IMAGE` | the candidate's project image name |
 | `FUNCTION` | the candidate's function name or linked address |
+| `MANIFEST` | a matching manifest file, or a directory holding matching manifests |
 
 ## Troubleshooting and doctor
 
@@ -100,6 +101,26 @@ wrapper leaves in those registers. In Madden, an exact caller set `a2` before en
 exact wrapper whose C signature omitted the third argument. The wrapper also left `a2` intact
 until its next call. Declaring and forwarding the argument preserved all 180 original bytes.
 Keep the verification anchored to the full units and any linked data those units reference.
+
+## Check and review a candidate
+
+Use the function's own link delta, particularly for nested overlays. A result with unequal
+owned data or an assumed relocation needs more evidence before it can be recorded. Replace
+the sample offset, byte count, and delta with the values for your function.
+
+<!-- example: fixture=project requires=project,compiler id=try-source -->
+```sh
+n64dk try-source "$CANDIDATE" --project "$PROJECT" --rom "$ROM" \
+    --rom-start 0x17A2DC --size 0x6C --delta 0x7FF5C710
+```
+
+Audit the source represented by a manifest after rebuilding its units. This summarizes C and
+assembly credit and flags declaration or symbol-pin disagreements for review.
+
+<!-- example: fixture=project requires=project id=finish-audit -->
+```sh
+n64dk --format json finish-audit --project "$PROJECT" --manifests "$MANIFEST" --sources "$SOURCE"
+```
 
 ## Restore an SDK translation unit
 

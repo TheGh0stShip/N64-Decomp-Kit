@@ -284,7 +284,8 @@ class Draft:
     name: str
     vram: int
     size: int
-    status: str = "pending"      # exact | compiled | compile-error | m2c-error | skipped
+    status: str = "pending"      # exact | exact-assumed | compiled | compile-error | m2c-error | skipped
+    form: str | None = None      # the draft form (``draftforms``) that was byte-equal, when not the raw draft
     score: int | None = None
     counts: dict = field(default_factory=dict)
     asm_score: dict = field(default_factory=dict)
@@ -296,7 +297,7 @@ class Draft:
 
     def as_dict(self) -> dict:
         out = {"name": self.name, "vram": f"0x{self.vram:08X}", "size": self.size, "status": self.status}
-        for key in ("score", "counts", "asm_score", "hints", "error", "source_path", "repairs"):
+        for key in ("score", "counts", "asm_score", "hints", "error", "source_path", "repairs", "form"):
             if getattr(self, key):
                 out[key] = getattr(self, key)
         if self.score == 0 and self.status != "exact":
@@ -381,8 +382,31 @@ def draft_one(name: str, vram: int, size: int, code: bytes, read_word, evaluate,
     else:
         row.status, row.error = "compile-error", failure[-300:]
         return row
+    if not (outcome.exact or getattr(outcome, "exploratory_exact", False)):
+        # The computed normal forms of the draft (loop un-rotation, narrow types, a function that
+        # returns its first argument, ...) are one build each; the first that is byte-equal wins.
+        from . import draftforms
+        try:
+            forms = draftforms.drafts(source, name)
+        except Exception:                                    # a form that cannot parse the draft is no form
+            forms = []
+        for label, text, _review in forms[:8]:
+            form_path = out_dir / f"{name}.{re.sub(r'[^A-Za-z0-9]+', '-', label).strip('-')}.c"
+            form_path.write_text(text)
+            try:
+                candidate = evaluate(form_path, vram, size)
+            except Exception:
+                continue
+            if candidate.result is not None and not candidate.error and (
+                    candidate.exact or getattr(candidate, "exploratory_exact", False)):
+                outcome, row.form = candidate, label
+                path.write_text(text)
+                break
     report = outcome.result.diff
-    row.status = "exact" if outcome.exact else "compiled"
+    # ``exact-assumed``: the text is byte-equal but an external address was read from the target
+    # rather than declared; it becomes ``exact`` once the manifest row pins those symbols.
+    row.status = ("exact" if outcome.exact else
+                  "exact-assumed" if getattr(outcome, "exploratory_exact", False) else "compiled")
     if outcome.result.compiled_text:
         # MatchEngine may retain assembler alignment beyond the function-owned interval.
         # The community scorer has no ownership model, so compare exactly the same byte
@@ -418,12 +442,13 @@ def sweep(functions: list[tuple[str, int, int]], image: bytes, vram_delta: int, 
 
     with ThreadPoolExecutor(max(1, jobs)) as pool:
         rows = list(pool.map(one, functions))
-    order = {"exact": 0, "compiled": 1, "compile-error": 2, "m2c-error": 3, "skipped": 4}
+    order = {"exact": 0, "exact-assumed": 0, "compiled": 1, "compile-error": 2, "m2c-error": 3, "skipped": 4}
     rows.sort(key=lambda r: (order[r.status], r.score if r.score is not None else 1 << 30, r.size))
     summary: dict = {"functions": len(rows)}
     for row in rows:
         summary[row.status] = summary.get(row.status, 0) + 1
     summary["exact_bytes"] = sum(r.size for r in rows if r.status == "exact")
+    summary["exact_assumed_bytes"] = sum(r.size for r in rows if r.status == "exact-assumed")
     summary["near_bytes"] = sum(r.size for r in rows if r.status == "compiled" and (r.score or 0) <= 10)
     return {"summary": summary, "rows": [r.as_dict() for r in rows]}
 

@@ -460,3 +460,58 @@ def drafts(source: str, name: str) -> list[tuple[str, str, bool]]:          # no
             seen.add(text)
             out.append((label, text, review))
     return out
+
+
+# ---------------------------------------------------------------------------------------------
+# Functions that return their first argument.  A g++ 2.x constructor returns ``this``; so do many
+# C initialisers (``return memset(p, ...)`` style chains).  The compiler copies the saved argument
+# to the result register *before* the last stores and addresses them through it
+# (``move v0,s0; li v1,71; sw v1,0(v0)``), so a decompiler sees a base pointer, not a result, and
+# types the function ``void``.  The draft is then one instruction short and every later register
+# differs.  The edit is computed, not searched for: make the function return a pointer and return
+# the first parameter on every path.
+
+_VOID_POINTER_HEAD = r"(?m)^void[ \t]+{name}[ \t]*\(\s*(?!void\s*\))[^,)]*\*\s*([A-Za-z_]\w*)\s*[,)]"
+
+
+def return_self(source: str, name: str) -> tuple[str, list[str]]:
+    """``void f(T *p, ...)`` rewritten to return ``p``: ``(text, applied steps)``."""
+    head = opening = None
+    for head in re.finditer(_VOID_POINTER_HEAD.format(name=re.escape(name)), source):
+        opening = source.find("{", head.end())
+        if opening >= 0 and ";" not in source[head.end():opening]:  # the definition, not a prototype
+            break
+        opening = None
+    if head is None or opening is None:
+        return source, []
+    parameter = head.group(1)
+    depth, closing = 0, -1
+    for at in range(opening, len(source)):
+        if source[at] == "{":
+            depth += 1
+        elif source[at] == "}":
+            depth -= 1
+            if depth == 0:
+                closing = at
+                break
+    if closing < 0:
+        return source, []
+    body = re.sub(r"\breturn\s*;", f"return {parameter};", source[opening:closing])
+    tail = "" if re.search(r"return\s+\w+;\s*$", body) else f"    return {parameter};\n"
+    text = (source[:head.start()] + "void *" + source[head.start() + len("void"):opening].lstrip(" \t")
+            + body + tail + source[closing:])
+    return text, [f"return {parameter}"]
+
+
+_local_free_stage_drafts = drafts
+
+
+def drafts(source: str, name: str) -> list[tuple[str, str, bool]]:          # noqa: F811
+    """As above, plus ``return-self`` (a ``void`` function with a pointer first parameter made to
+    return it: constructors and chained initialisers)."""
+    out = _local_free_stage_drafts(source, name)
+    seen = {source} | {text for _label, text, _review in out}
+    text, applied = return_self(source, name)
+    if applied and text not in seen:
+        out.append(("return-self", text, True))
+    return out

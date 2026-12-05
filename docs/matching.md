@@ -88,7 +88,25 @@ is missing, or a conflict makes `consistency.ok` false.
 
 Assemblers always run at `-G0`; small-data placement is the compiler's `-G`. Manifest pseudo
 flags: `--assembler=asn64`, `--section-base=SEC:ADDR`, `--symbol=NAME:ADDR`,
-`--normalizer-X` (passed to the hook as `--X`). The ASN64 converter and the built-in
+`--normalizer-X` (passed to the hook as `--X`), `--section-size=SEC:SIZE` (bytes of a data
+section the unit owns; object padding beyond it must be zero and is not compared) and
+`--foreign-symbol=NAME:ADDR` (as `--symbol=`, for an address-spelled name such as `D_803AD994`
+that comes from source written in another address space: a donor project's file compiled
+unchanged, or a nested overlay's catalogue name. The strict proof otherwise refuses an
+address-spelled name bound to a different address as "wrong symbol or wrong addend").
+
+A declared `--section-base=.text:ADDR` is the unit's *linked* address when it differs from the
+address the row is catalogued at (a nested overlay verified in its container's coordinates).
+Both comparisons relocate internal jumps against it and read the unit's data sections through
+the same shift, so a jump table at linked address `T` is read at the container address
+`T - (ADDR - catalogue address)`.
+
+Symbol files are discovered across the project, including nested repositories (a research
+clone of the same game is legitimate reference material). A nested repository is left out whole
+when one of its files gives a name an address that contradicts the project's own symbol files:
+that is another program (a donor game vendored for its library sources), and one such name
+would make every match fail as ambiguous.
+The ASN64 converter and the built-in
 normalizer are adapted from the BattleTanx / Global Assault projects (GPL-3.0); the converter
 derives from RocketRet/modern-asn64 (Unlicense) and keeps its output-affecting quirks.
 
@@ -417,6 +435,46 @@ VRAM and positive size.  `source_root` is `tree` for maintained source or `confi
 extraction.  The latter is how a project can regenerate data assembly and symbolic relocations from the user's ROM
 without committing ROM bytes or machine paths.  The relinker refuses `.text`, implicit placement, path traversal
 and duplicate names; it reports data sources separately and never turns them into catalogue functions.
+
+## What a manifest credits
+
+A manifest row proves bytes, not source. `n64dk credit-audit MANIFESTS... --project P` reads
+every `ROM_START SIZE SOURCE FLAGS` row and classifies it by what the source is:
+
+| class | meaning |
+| --- | --- |
+| `c` | ordinary C |
+| `assembly-source` | a `.s` file (creditable only with hand-written provenance) |
+| `assembly-in-c` | a C file whose code is a file-scope `__asm__` block |
+| `c-with-escape` | inline assembly in a function, a register pin, a computed `goto`, an included file that has one, or a flag that injects code (`-include`, `-DX=__asm__`) |
+| `output-rewrite` | verified through a per-unit `--normalizer-*` / `--normalize-*` flag |
+| `missing` | the source file is not there |
+
+It prints units and bytes per class, the share of credited bytes that is ordinary C, and how
+many units are still named after an address. `--fail-below PERCENT` makes it a gate: use it
+beside the byte-exact rebuild when "finished" has to mean "decompiled". `source-audit` is the
+complement for C that already matches: it lists devices (volatile, empty arms, offset casts)
+that are legal but unlikely to be original.
+
+Five more commands came out of the same title:
+
+- `n64dk try-source cand.c --rom R --project P --rom-start 0x.. --size 0x.. --delta 0x..
+  [--record DIR --name NAME]`: the worker loop in one line. Prints `EXACT` or a short diff;
+  records only an exact source without assembly escapes, with a line in `DIR/matched.tsv`.
+- `n64dk prototype-audit SRC [--candidates DIR]`: calls whose argument count differs from the
+  callee's matched definition. Run it over near misses before fighting a delay slot, and over
+  matched code before porting it.
+- `n64dk volatile-audit SRC`: which `volatile` qualifiers every unit agrees on (probably
+  original) and which appear in some units only or as per-access casts (devices to remove).
+- `n64dk pin-audit MANIFESTS --fixed LO:HI`: symbol pins that disagree between rows (one
+  address under several names, one name at several addresses).
+- `n64dk apply-names NAMES.tsv MANIFESTS --segment LO:HI:DELTA ...`: applies a names table keyed
+  by ROM offset to functions, files, manifest rows and references, without moving a byte.
+
+`n64dk finish-audit --project P --manifests M --sources S [--fixed LO:HI] [--strict]` runs
+the credit, volatile, prototype and pin audits together and prints one line each: the page to
+read when a project rebuilds its ROM and the question is whether it is done. `--strict` exits 1
+until every line is clean.
 
 ## Limitations
 

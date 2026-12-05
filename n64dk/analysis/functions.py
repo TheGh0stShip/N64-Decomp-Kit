@@ -88,6 +88,7 @@ class Function:
     frame: int = 0
     flags: list = field(default_factory=list)
     reasons: list = field(default_factory=list)   # HANDWRITTEN_REASONS that made it ``asm``
+    # flags may hold "fragment_suspect": shape-only reasons and no routine end before it (a boundary error)
 
     @property
     def size(self) -> int:
@@ -931,6 +932,31 @@ HANDWRITTEN_REASONS = {
     "frame_released_early": "pops its stack frame and goes on running (not at a return)",
 }
 _CALLEE_SAVED = {16, 17, 18, 19, 20, 21, 22, 23, 30}
+# reasons that are about the routine's shape, not about any instruction a compiler cannot emit
+FRAGMENT_LIKE = {"callee_saved_clobbered", "branch_out", "tail_jump", "call_without_saving_ra",
+                 "frame_released_early"}
+
+
+def starts_at_routine_boundary(image: Image, f: Function) -> bool:
+    """Whether the code before ``f`` ends a routine: nothing before it in the image, or (skipping
+    zero padding) the delay slot of a return, of an ``eret``, or of an unconditional jump/branch.
+    A piece of a larger function starts after ordinary fall-through code instead."""
+    pc = f.start - 4
+    padding = 0
+    while pc in image and image.ins(pc).getRaw() == 0 and padding < 8:
+        pc -= 4
+        padding += 1
+    if pc not in image or pc - 4 not in image:
+        return True
+    last, before = image.ins(pc), image.ins(pc - 4)
+    if last.getOpcodeName() == "eret":
+        return True
+    if before.isJrRa() or (before.isJumpWithAddress() and not before.doesLink()):
+        return True
+    if before.getOpcodeName() in ("jr", "b") or (before.getOpcodeName() == "beq" and before.rs == before.rt):
+        return True
+    # padding seen and the word before it was itself a delay slot handled above; otherwise fall-through
+    return False
 
 
 def handwritten_reasons(image: Image, f: Function) -> list[str]:
@@ -999,6 +1025,13 @@ def classify(image: Image, f: Function) -> None:
     sets_fp = any(_written(i) == mips.FP and mips.SP in _reads(i) and i.getOpcodeName() in ("addu", "or", "daddu", "move", "addiu")
                   for i in head)
     f.reasons = handwritten_reasons(image, f)
+    if f.reasons and set(f.reasons) <= FRAGMENT_LIKE and not starts_at_routine_boundary(image, f):
+        # Every reason is one a piece cut out of the middle of a compiled function shows as well
+        # (no frame of its own, saved registers written, branches leaving it), and the code before
+        # it does not end a routine: this is a boundary error, not hand-written code.  Classing it
+        # ``asm`` would let it be kept as assembly "source" and counted as accounted for.
+        f.flags.append("fragment_suspect")
+        f.reasons = []
     if f.reasons:
         f.kind = "asm"
     elif sets_fp and f.frame:

@@ -211,7 +211,7 @@ class ProjectContext:
             confidence = max(0.05, 0.96 - distance / 0x4000)
             evidence = f"nearest verified manifest unit ({distance:#x} bytes away)"
             if "libultra" in chosen["source"].lower(): evidence += "; pinned library provenance"
-            flags = [flag for flag in chosen["flags"] if not flag.startswith(("--section-base=", "--symbol="))]
+            flags = [flag for flag in chosen["flags"] if not flag.startswith(("--section-base=", "--section-size=", "--symbol=", "--foreign-symbol="))]
             inferred = {**chosen, "flags": flags, "confidence": round(confidence, 3), "evidence": evidence}
             return self._apply_recipe_overrides(inferred, override_pipeline, override_flags)
         pipeline = "kmc+asn64"; family = "kmc"

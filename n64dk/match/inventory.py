@@ -334,6 +334,14 @@ def build(project: str | Path, refresh_sources: bool = False,
     for catalogue in _catalogues(root):
         image = configured_images.get(Path(os.path.abspath(catalogue)), (_image_name(catalogue), {}))[0]
         sections = _sections(catalogue)
+        # Catalogue ``rom`` fields are often relative to an extracted payload,
+        # while manifests and configured analysis images use file offsets.  A
+        # declared logical-image delta is the authoritative placement shared
+        # with the matcher; reflect it in every inventory row so downstream
+        # boundary/image-map commands inspect the same bytes as matching does.
+        declared_delta = image_delta(root, image)
+        if declared_delta is not None:
+            sections = [(vram, vram - declared_delta, size) for vram, _rom, size in sections]
         claims = _manifest_intervals(root, image, sections)
         unmapped_claims += [{"image": image, "manifest": claim.manifest, "source": claim.source}
                             for claim in claims if claim.kind == "unmapped"]

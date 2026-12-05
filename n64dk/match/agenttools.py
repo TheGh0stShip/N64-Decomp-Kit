@@ -515,7 +515,7 @@ def _ops(code: bytes, vram: int) -> list[str]:
 
 # ---------------------------------------------------------------------- source checks
 
-ASM = re.compile(r"\b(__asm__|asm)\b")
+ASM = re.compile(r"\b(__asm__|__asm|asm)\b")
 LOCAL_INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)
 
 
@@ -528,9 +528,13 @@ def source_problems(path: Path, include_dirs=()) -> tuple[list[str], list[str]]:
     rejected, assisted = [], []
     if "M2C_" in text:
         rejected.append("contains M2C_ names (draft scaffolding)")
-    code = re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
+    from .provenance import FORBIDDEN_C, code_text
+    code = code_text(text)                       # splices joined, comments and literals blanked
     if ASM.search(code):
         rejected.append("contains asm: not C credit (assembly-assisted)")
+    if FORBIDDEN_C["computed-goto"].search(code):
+        rejected.append("contains a computed goto or a label address: a switch whose jump table is not "
+                        "compiled is not C credit")
     for directive in PRAGMA.findall(code):
         # a compiler directive (IDO's `#pragma intrinsic (sqrtf)`, GCC's `#pragma GCC ...`) can be what the
         # original source had, but it is compiler-specific: verified, never credited as plain portable C
@@ -549,7 +553,7 @@ def source_problems(path: Path, include_dirs=()) -> tuple[list[str], list[str]]:
                 continue
             seen.add(candidate)
             inner = candidate.read_text(errors="replace")
-            inner_code = re.sub(r"/\*.*?\*/|//[^\n]*", "", inner, flags=re.S)
+            inner_code = code_text(inner)
             if ASM.search(inner_code):
                 assisted.append(f"assisted: {header} holds inline assembly (macro class, never plain C)")
             for directive in PRAGMA.findall(inner_code):

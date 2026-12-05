@@ -96,6 +96,24 @@ class StrictCompareTest(unittest.TestCase):
         self.assertEqual((result.verdict, result.assumptions, result.conflicts), ("exact", [], []))
         self.assertEqual(result.sections[0]["status"], "equal")
 
+    def test_auxiliary_image_supplies_data_but_never_text(self):
+        raw = bytearray(self.rom)
+        raw[DATA - BASE:DATA - BASE + 4] = b"bad!"
+        composite = bytearray(self.rom)
+        composite[TEXT - BASE:TEXT - BASE + 4] = b"bad!"
+        image = (bytes(composite), lambda vram: vram - BASE)
+        self.assertEqual(strict(elf(TRUTH), bytes(raw), SYMBOLS, {".data": DATA}).verdict,
+                         "mismatch")
+        result = strict(elf(TRUTH), bytes(raw), SYMBOLS, {".data": DATA}, data_image=image)
+        self.assertEqual((result.verdict, result.sections[0]["status"]), ("exact", "equal"))
+        loose = cmp.compare_object(elf(TRUTH), bytes(raw), lambda vram: vram - BASE,
+                                   TEXT, 0x20, SymbolMap(SYMBOLS), {".data": DATA},
+                                   data_image=image)
+        self.assertTrue(loose.exact)
+        raw[TEXT - BASE] ^= 1
+        self.assertEqual(strict(elf(TRUTH), bytes(raw), SYMBOLS, {".data": DATA},
+                                data_image=image).verdict, "mismatch")
+
     def test_undeclared_addresses_are_assumptions_not_proof(self):
         result = strict(elf(TRUTH), self.rom, {})
         self.assertEqual(result.verdict, "assumed")
@@ -170,6 +188,27 @@ class StrictCompareTest(unittest.TestCase):
         self.assertFalse(outcome.exact)
         self.assertEqual(outcome.proof.verdict, "assumed")
         self.assertEqual([item.name for item in outcome.proof.assumptions], ["goodFunction"])
+
+    def test_inventory_verification_does_not_take_declarations_from_the_candidate(self):
+        """``unit_verify.strict_source`` (match-inventory --verify) had treated LDSYM comments and
+        ``__asm__`` aliases in the candidate as declared addresses."""
+        from unittest import mock
+        from n64dk.match import unit_verify
+
+        def fake_build(path, spec, cfg, workdir, *args, **kwargs):
+            workdir.mkdir(parents=True, exist_ok=True)
+            out = workdir / "candidate.o"
+            out.write_bytes(base64.b64decode(TRUTH))
+            return out
+
+        source = b"/* LDSYM goodFunction=0x80001000 */\nextern int gRight __asm__(\"D_80100000\");\nvoid f(void) {}\n"
+        spec = BuildSpec("kmc+builtin", [], section_bases={".data": DATA})
+        with mock.patch.object(unit_verify.pipemod, "build", fake_build):
+            verdict = unit_verify.strict_source(source, ".c", spec, None, self.rom, lambda v: v - BASE, TEXT, 0x20,
+                                                SymbolMap({"gRight": 0x80100000}), {".data": 16})
+        self.assertTrue(verdict.text_equal)
+        self.assertEqual(verdict.verdict, "assumed")
+        self.assertEqual([item.name for item in verdict.assumptions], ["goodFunction"])
 
 
 class LedgerTest(unittest.TestCase):

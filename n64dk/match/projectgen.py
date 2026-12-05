@@ -524,7 +524,7 @@ def _verify_lines(units: list[Unit], files: dict, images: list[str]) -> list[str
             if found:
                 directory, source = found.group(1), found.group(2)
         pipeline = unit.recipe.get("pipeline") or "gnu-as"
-        args = ["--image-name", unit.image, "--addr", f"{vram:08X}", "--size", f"{size:X}", "--pipeline", pipeline]
+        args = ["--image-name", unit.image, "--addr", f"{vram:08X}", "--size", f"0x{size:X}", "--pipeline", pipeline]
         if unit.recipe.get("flags"):
             args.append("--flags=" + unit.recipe["flags"])
         words = [shlex.quote(a) for a in args]

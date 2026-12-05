@@ -9,9 +9,10 @@ are also located by searching the ROM for the emitted constant pool.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import struct
 from collections import Counter
-from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from .. import mips
@@ -215,6 +216,10 @@ def section_candidates(elf: Elf, name: str, rom: bytes, rom_lo: int, rom_hi: int
     keep = {R_MIPS_HI16: 0xFFFF0000, R_MIPS_LO16: 0xFFFF0000, R_MIPS_26: 0xFC000000,
             **{rtype: 0xFFFF0000 for rtype in GP_RELATIVE}}
     masked = {r.offset: keep.get(r.type, 0) for r in relocations(elf, sec.name)}
+    # a section need not be a whole number of words (a 5-byte string): the search works on words,
+    # so the tail is padded with the zeros the assembler would align it with
+    if len(data) % 4:
+        data = data + bytes(4 - len(data) % 4)
     end = len(data)
     while end >= 4 and data[end - 4:end] == b"\0\0\0\0" and end - 4 not in masked:
         end -= 4
@@ -324,7 +329,7 @@ def compare_object(elf: Elf, rom: bytes, vram_to_rom, text_vram: int, size: int 
             infer_externals: bool = True, rodata_search: bool = True, with_diff: bool = True,
             rom_window: tuple[int, int] | None = None, to_vram=None,
             compare_sections: bool = True, section_sizes: dict[str, int] | None = None,
-            *, data_image: tuple[bytes, Callable[[int], int]] | None = None) -> Result:
+            data_image: tuple[bytes, Callable[[int], int]] | None = None) -> Result:
     """Relocate ``elf`` at ``text_vram`` and compare its ``.text`` (``size`` bytes, compiled
     tail must be zero padding) and, where a base is known, its ``.rodata``/``.data``."""
     bases = dict(bases or {})
@@ -362,9 +367,14 @@ def compare_object(elf: Elf, rom: bytes, vram_to_rom, text_vram: int, size: int 
             text, error = (text_sec.data if text_sec else b""), f"relocation: {exc}"
         body = text[:size]
         tail_ok = not any(text[size:])
-        exact = error is None and body == target and len(body) == size and tail_ok
+        # an owned range may end in the linker's alignment padding (the next object starts on a
+        # 16-byte boundary): an object shorter than the range by less than 16 zero bytes is whole
+        short_ok = len(body) < size and size - len(body) < 16 and (size - len(body)) % 4 == 0 \
+            and len(body) % 4 == 0 and not any(target[len(body):]) and body == target[:len(body)]
+        exact = error is None and tail_ok and (short_ok or (body == target and len(body) == size))
         note = "" if tail_ok else "nonzero bytes after expected size"
-        res = Result(exact, SectionCompare(".text", text_vram, size, exact, _first_diff(body, target), note),
+        res = Result(exact, SectionCompare(".text", text_vram, size, exact,
+                                           None if exact else _first_diff(body, target), note),
                      bases=trial, inferred_symbols=inferred, compiled_size=len(text),
                      compiled_text=text, error=error)
         if best is None or (res.exact and not best.exact) or (
@@ -393,7 +403,10 @@ def compare_object(elf: Elf, rom: bytes, vram_to_rom, text_vram: int, size: int 
             limit = (section_sizes or {}).get(name)
             if limit is not None:
                 data = data[:limit]
-            data_rom, off = section_reference(rom, vram_to_rom, base, len(data), data_image)
+            # data of a unit linked at a declared ``.text`` other than its catalogue address lies in
+            # the same linked coordinates
+            address = base - (best.bases.get(".text", text_vram) - text_vram)
+            data_rom, off = section_reference(rom, vram_to_rom, address, len(data), data_image)
             want = data_rom[off:off + len(data)] if off >= 0 else b""
             used = len(data)
             ok = data == want

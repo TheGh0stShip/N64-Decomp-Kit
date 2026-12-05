@@ -5,7 +5,7 @@
 Every command, its arguments and defaults, read from the parsers themselves. Global option:
 `--format text|json` goes before the command name (`n64dk --format json info ROM`).
 
-163 commands.
+170 commands.
 
 | command | what it does |
 |---|---|
@@ -14,6 +14,7 @@ Every command, its arguments and defaults, read from the parsers themselves. Glo
 | [`agent-order`](#agent-order) | Write the model stage's work order for one function (no model is called) |
 | [`agent-stage`](#agent-stage) | Model stage: an agent loop per unresolved function, accepted only by strict verification |
 | [`agent-tools`](#agent-tools) | Tool protocol for a model or person matching one function: dis, draft, try, exact, info, regdump, neighbours, boundary |
+| [`apply-names`](#apply-names) | Apply a names table keyed by ROM offset to matched units: rename each function, its file and its manifest row, add its description, and replace address-spelled references through each referring unit's own link delta; addresses and digests do not change |
 | [`asm-query`](#asm-query) | Search normalized opcode sequences and delay-slot forms across projects |
 | [`asm-score`](#asm-score) | Score candidate code against target code with asm-differ/permuter penalties |
 | [`assets-scan`](#assets-scan) | Find compressed streams and loader-referenced ROM ranges; write an interval ledger |
@@ -39,6 +40,7 @@ Every command, its arguments and defaults, read from the parsers themselves. Glo
 | [`corpus-index`](#corpus-index) | Incrementally index local N64 assembly by exact and normalized signatures |
 | [`corpus-prototype`](#corpus-prototype) | Infer callee prototypes from declarations and call-site ABI evidence |
 | [`corpus-query`](#corpus-query) | Find exact, relocation-only, register-renamed and opcode-shape analogues |
+| [`credit-audit`](#credit-audit) | Classify what matching manifests credit: ordinary C, assembly wrapped in a C file, C that relies on a register pin / inline assembly / computed goto, or a per-unit rewrite of the compiler's output; a byte-exact rebuild is not a finished decompilation until this says so |
 | [`datamap`](#datamap) | Cross-reference, split and attribute the initialized data image; ledger and typed data units |
 | [`decompile-batch`](#decompile-batch) | Run decompile-init and decompile-run over a set of ROMs, one at a time, sharing every strictly exact function between them through a library |
 | [`decompile-dashboard`](#decompile-dashboard) | Static, local, read-only HTML dashboard of a decompile-run (no ROM bytes) |
@@ -51,7 +53,7 @@ Every command, its arguments and defaults, read from the parsers themselves. Glo
 | [`decompile-status`](#decompile-status) | Read-only rounds table and remaining queue by primary cause of a decompile-run |
 | [`dev-records-decode`](#dev-records-decode) | Decode one SN/PsyQ object at an explicit offset of a file (fails with the reason) |
 | [`dev-records-scan`](#dev-records-scan) | Scan a ROM or a project's logical images for SN/PsyQ object records, headerless function debug records and source-file names; write raw records and normalised facts |
-| [`disasm`](#disasm) | Disassemble a VRAM range of the main segment |
+| [`disasm`](#disasm) | Disassemble a VRAM range from a ROM or configured logical image |
 | [`discovery-audit`](#discovery-audit) | Check a project's function catalogues against call, pointer, prologue and datamap evidence; incomplete catalogues fail the gate (read-only) |
 | [`doctor`](#doctor) | Validate project, toolchains, host tools and optional research profiles |
 | [`draft-sweep`](#draft-sweep) | Draft unmatched functions with m2c, build them, compare them and rank the results |
@@ -59,6 +61,7 @@ Every command, its arguments and defaults, read from the parsers themselves. Glo
 | [`exact-reconcile`](#exact-reconcile) | Classify exact session candidates against manifests; list stranded ones |
 | [`family-session-start`](#family-session-start) | Create a persistent cross-function family experiment context |
 | [`family-session-try`](#family-session-try) | Apply one shared hypothesis transactionally across a function family |
+| [`finish-audit`](#finish-audit) | One page on whether a byte-exact project is a finished decompilation: what the manifests credit, names, volatile devices, call signatures and symbol pins that disagree (credit-audit, volatile-audit, prototype-audit and pin-audit together) |
 | [`fragment-audit`](#fragment-audit) | Find catalogue starts that are interior fragments and propose merges |
 | [`frontier-synthesize`](#frontier-synthesize) | Compile a minimal cross-product from complementary retained frontiers |
 | [`functions`](#functions) | Discover functions, jump tables and bad boundaries in the main code segment |
@@ -106,9 +109,11 @@ Every command, its arguments and defaults, read from the parsers themselves. Glo
 | [`negatives-query`](#negatives-query) | Retrieve equivalent objects and disproved hypotheses before compilation |
 | [`operation-schema`](#operation-schema) | Describe every N64 Decomp Kit operation and its typed arguments |
 | [`ownership-ledger`](#ownership-ledger) | Partition every catalogue code byte by verified ownership state |
+| [`pin-audit`](#pin-audit) | Compare the symbol pins of all manifest rows with one another: an address pinned under several names, a name pinned to several addresses, an address-spelled name pinned elsewhere; each row verifies alone, so only this sees them |
 | [`profile-classify`](#profile-classify) | Classify a compiler/assembler/linker probe set with open-set abstention |
 | [`progress-reconcile`](#progress-reconcile) | Separate verified progress from claims and denominator corrections |
 | [`project-gate`](#project-gate) | Run a configured project gate with compact per-image machine output |
+| [`prototype-audit`](#prototype-audit) | List calls that pass a different number of arguments than the callee's matched definition takes: a phantom argument read off a register is silent in GCC 2.x and makes the caller fail to match for what looks like a scheduling reason |
 | [`prototype-matrix`](#prototype-matrix) | Explore evidence-bounded ABI and prototype type variants |
 | [`prototype-solve`](#prototype-solve) | Solve and report project-wide declaration constraints before matching |
 | [`provenance-audit`](#provenance-audit) | Reject assembly escapes and unproven assembly progress credit |
@@ -162,12 +167,14 @@ Every command, its arguments and defaults, read from the parsers themselves. Glo
 | [`transform-apply`](#transform-apply) | Apply a digest-pinned, reversible transformation proposal |
 | [`transform-list`](#transform-list) | List evidence-bounded source transformation families |
 | [`transplant-scan`](#transplant-scan) | Find target functions identical (relocations masked) to C matched in donor projects, transfer donor symbols, transplant and strictly verify the donor sources |
+| [`try-source`](#try-source) | Compile one candidate and compare it with a ROM range given as ROM offset, size and the function's own link delta; print EXACT or a diff; --record stores it only if it is exact and free of assembly escapes |
 | [`tu-reconstruct`](#tu-reconstruct) | Prepare a first-class translation-unit reconstruction and whole-unit comparison plan |
 | [`tu-session-start`](#tu-session-start) | Create a translation-unit session preserving source and manifest context |
 | [`tu-session-try`](#tu-session-try) | Edit one function in retained translation-unit context and verify the whole unit |
 | [`verify-export`](#verify-export) | Replay the proof receipt of every matched function of a decompile-export tree |
 | [`verify-receipt`](#verify-receipt) | Replay one proof receipt: recompute its digests, rebuild its source and verify it strictly |
 | [`verify-run`](#verify-run) | Replay the proof receipt of every settled result of a decompile-run |
+| [`volatile-audit`](#volatile-audit) | Separate volatile qualifiers that are probably original (a global volatile in every unit that declares it) from devices (volatile in some units and plain in others, or a per-access volatile cast) |
 | [`workbench-diagnose`](#workbench-diagnose) | Run the N64 Decomp Workbench mechanism view through n64dk |
 | [`workbench-snapshot`](#workbench-snapshot) | Emit one compact ownership, boundary, source, history and next-action snapshot |
 | [`workspace-audit`](#workspace-audit) | Report compiler dumps and stray objects outside the state directory |
@@ -273,6 +280,27 @@ n64dk agent-tools {dis,draft,try,exact,info,regdump,neighbours,boundary} [files 
 | `--show` | `SHOW` |  |  | try: hunks shown |
 | `--lines` | `LINES` |  |  | exact: differing lines shown |
 | `--count` | `COUNT` |  |  | neighbours: sources shown |
+
+## apply-names
+
+Apply a names table keyed by ROM offset to matched units: rename each function, its file and its manifest row, add its description, and replace address-spelled references through each referring unit's own link delta; addresses and digests do not change
+
+```text
+n64dk apply-names names manifests [manifests ...] [--project PROJECT] [--segment ROM_LO:ROM_HI:DELTA] [--fixed ADDR_LO:ADDR_HI:DELTA] [--manifest-delta PATH_PART:DELTA] [--merge FILE] [--exclude PREFIX] [--only ONLY] [--check]
+```
+
+| argument | value | required | default | description |
+|---|---|---|---|---|
+| `names` (positional) | `names` | yes |  | names table: ROM_START<TAB>name<TAB>class_or_module<TAB>confidence<TAB>description |
+| `manifests` (positional) | `manifests [manifests ...]` | yes |  | matching manifests, or folders searched for matching*.tsv |
+| `--project` | `PROJECT` |  | `'.'` |  |
+| `--segment` | `ROM_LO:ROM_HI:DELTA` |  |  | link delta of rows in a ROM range that declare no .text base (repeatable) |
+| `--fixed` | `ADDR_LO:ADDR_HI:DELTA` |  |  | address range that always maps by one delta, whoever refers to it (repeatable) |
+| `--manifest-delta` | `PATH_PART:DELTA` |  |  | link delta of every row of manifests whose path contains PATH_PART (repeatable); a row's own --section-base=.text still wins |
+| `--merge` | `FILE` |  |  | fold a proposal file (same columns) into the table first; higher confidence wins |
+| `--exclude` | `PREFIX` |  |  | source path prefix left alone |
+| `--only` | `ONLY` |  |  | substring of a source path |
+| `--check` |  |  |  | report what would change, write nothing |
 
 ## asm-query
 
@@ -698,6 +726,21 @@ n64dk corpus-query [--database DATABASE] --image IMAGE --addr ADDR --size SIZE [
 | `--image-name` | `IMAGE_NAME` |  |  |  |
 | `--limit` | `LIMIT` |  | `20` |  |
 
+## credit-audit
+
+Classify what matching manifests credit: ordinary C, assembly wrapped in a C file, C that relies on a register pin / inline assembly / computed goto, or a per-unit rewrite of the compiler's output; a byte-exact rebuild is not a finished decompilation until this says so
+
+```text
+n64dk credit-audit manifests [manifests ...] [--project PROJECT] [--show SHOW] [--fail-below PERCENT]
+```
+
+| argument | value | required | default | description |
+|---|---|---|---|---|
+| `manifests` (positional) | `manifests [manifests ...]` | yes |  | matching manifests (ROM_START SIZE SOURCE FLAGS ... rows) or folders searched for matching*.tsv |
+| `--project` | `PROJECT` |  | `'.'` | project root the manifest source paths are relative to |
+| `--show` | `SHOW` |  | `12` | non-C rows listed in text output |
+| `--fail-below` | `PERCENT` |  |  | exit with status 1 when ordinary C covers less than PERCENT of the credited bytes |
+
 ## datamap
 
 Cross-reference, split and attribute the initialized data image; ledger and typed data units
@@ -982,10 +1025,10 @@ n64dk dev-records-scan [--project PROJECT] [--rom ROM] [--image IMAGE] --out OUT
 
 ## disasm
 
-Disassemble a VRAM range of the main segment
+Disassemble a VRAM range from a ROM or configured logical image
 
 ```text
-n64dk disasm rom vram size [--project PROJECT] [--image-name IMAGE_NAME]
+n64dk disasm rom vram size [--project PROJECT] [--image-name IMAGE_NAME] [--linked]
 ```
 
 | argument | value | required | default | description |
@@ -995,6 +1038,7 @@ n64dk disasm rom vram size [--project PROJECT] [--image-name IMAGE_NAME]
 | `size` (positional) | `size` | yes |  | byte count (hex) |
 | `--project` | `PROJECT` |  |  |  |
 | `--image-name` | `IMAGE_NAME` |  |  |  |
+| `--linked` |  |  |  | interpret VRAM as a physical linked address in the named project image |
 
 ## discovery-audit
 
@@ -1129,6 +1173,22 @@ n64dk family-session-try group_id [--project PROJECT] --proposal PROPOSAL [--ses
 | `--sessions` | `SESSIONS` |  |  | FUNCTION=SESSION_ID comma list |
 | `--jobs` | `JOBS` |  | `16` |  |
 | `--verify-command` | `VERIFY_COMMAND` |  |  |  |
+
+## finish-audit
+
+One page on whether a byte-exact project is a finished decompilation: what the manifests credit, names, volatile devices, call signatures and symbol pins that disagree (credit-audit, volatile-audit, prototype-audit and pin-audit together)
+
+```text
+n64dk finish-audit [--project PROJECT] --manifests MANIFESTS [MANIFESTS ...] --sources SOURCES [SOURCES ...] [--fixed ADDR_LO:ADDR_HI] [--strict]
+```
+
+| argument | value | required | default | description |
+|---|---|---|---|---|
+| `--project` | `PROJECT` |  | `'.'` |  |
+| `--manifests` | `MANIFESTS [MANIFESTS ...]` | yes |  | matching manifests or folders of them |
+| `--sources` | `SOURCES [SOURCES ...]` | yes |  | source folders the project owns (not vendored donors) |
+| `--fixed` | `ADDR_LO:ADDR_HI` |  |  | address range mapped the same way for every unit (for the pin comparison; repeatable) |
+| `--strict` |  |  |  | exit with status 1 unless every line is clean |
 
 ## fragment-audit
 
@@ -1515,7 +1575,7 @@ n64dk link-layout --project PROJECT [--image NAME] [--out DIR] [--limit LIMIT] [
 Emit symbolized assembly for a function and, when m2c is installed, a first C draft
 
 ```text
-n64dk m2c-draft image [--project PROJECT] [--image-name IMAGE_NAME] --vram-delta VRAM_DELTA --addr ADDR [--size SIZE] [--name NAME] [--compiler COMPILER] [--context CONTEXT] [--symbols SYMBOLS] [--jump-tables TSV] [--no-auto-jump-tables] [--m2c M2C] [--m2c-arg ARG] [--timeout TIMEOUT] [--asm-only] [--out OUT]
+n64dk m2c-draft image [--project PROJECT] [--image-name IMAGE_NAME] --vram-delta VRAM_DELTA --addr ADDR [--size SIZE] [--name NAME] [--compiler COMPILER] [--context CONTEXT] [--symbols SYMBOLS] [--jump-tables TSV] [--also IMAGE:VRAM_DELTA] [--no-auto-jump-tables] [--m2c M2C] [--m2c-arg ARG] [--timeout TIMEOUT] [--asm-only] [--out OUT]
 ```
 
 | argument | value | required | default | description |
@@ -1531,6 +1591,7 @@ n64dk m2c-draft image [--project PROJECT] [--image-name IMAGE_NAME] --vram-delta
 | `--context` | `CONTEXT` |  |  | preprocessed C context file for m2c |
 | `--symbols` | `SYMBOLS` |  |  | catalogue/symbol file for names (repeatable) |
 | `--jump-tables` | `TSV` |  |  | jump_tables.tsv from `functions --out` (repeatable) |
+| `--also` | `IMAGE:VRAM_DELTA` |  |  | companion image for automatic tables outside the primary image |
 | `--no-auto-jump-tables` |  |  |  | do not recover jump tables from the function's jr dispatches |
 | `--m2c` | `M2C` |  |  | m2c executable, m2c.py, source checkout or command (default: $N64DK_M2C, PATH, the interpreter's scripts dir, then an importable m2c) |
 | `--m2c-arg` | `ARG` |  |  | extra m2c argument, e.g. --m2c-arg=--stack-structs (repeatable) |
@@ -1572,7 +1633,7 @@ n64dk manifest-verify [--rom ROM] [--project PROJECT] [--config CONFIG] [--toolc
 Build a source with an original toolchain and compare it relocated against the ROM
 
 ```text
-n64dk match source [--rom ROM] [--project PROJECT] [--config CONFIG] [--toolchain-dir TOOLCHAIN_DIR] [--symbols SYMBOLS] [--include INCLUDE] [--normalizer NORMALIZER] [--vram-delta VRAM_DELTA] [--image-name IMAGE_NAME] [--jobs JOBS] [--addr ADDR] [--size SIZE] [--pipeline {kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as}] [--flags FLAGS] [--sweep] [--pipelines PIPELINES] [--all] [--extended-flags] [--no-infer] [--lines LINES]
+n64dk match source [--rom ROM] [--project PROJECT] [--config CONFIG] [--toolchain-dir TOOLCHAIN_DIR] [--symbols SYMBOLS] [--include INCLUDE] [--normalizer NORMALIZER] [--vram-delta VRAM_DELTA] [--image-name IMAGE_NAME] [--jobs JOBS] [--addr ADDR] [--size SIZE] [--pipeline {kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+sn-asn64,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as,rsp-as}] [--flags FLAGS] [--sweep] [--pipelines PIPELINES] [--all] [--extended-flags] [--no-infer] [--lines LINES]
 ```
 
 | argument | value | required | default | description |
@@ -1590,7 +1651,7 @@ n64dk match source [--rom ROM] [--project PROJECT] [--config CONFIG] [--toolchai
 | `--jobs` | `JOBS` |  |  | parallel builds (default: CPU count) |
 | `--addr` | `ADDR` |  |  | VRAM of the unit's .text (hex; default: search the ROM for the compiled code) |
 | `--size` | `SIZE` |  |  | text size in bytes (hex; default: compiled size) |
-| `--pipeline` | `{kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as}` |  |  | build pipeline (default: first available) |
+| `--pipeline` | `{kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+sn-asn64,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as,rsp-as}` |  |  | build pipeline (default: first available) |
 | `--flags` | `FLAGS` |  |  | compiler flags (default: the toolchain profile's standard flags) |
 | `--sweep` |  |  |  | search pipelines x flags x rodata placement for the first exact configuration |
 | `--pipelines` | `PIPELINES` |  |  | comma-separated pipelines for --sweep (default: all available) |
@@ -1602,9 +1663,6 @@ n64dk match source [--rom ROM] [--project PROJECT] [--config CONFIG] [--toolchai
 ## match-batch
 
 Rebuild and verify every unit of one or more matching manifests in parallel
-
-If any unit fails exact verification, the command exits with status 1 in both
-text and JSON formats. JSON output still includes all unit results.
 
 ```text
 n64dk match-batch MANIFEST[=PIPELINE] [MANIFEST[=PIPELINE] ...] [--rom ROM] [--project PROJECT] [--config CONFIG] [--toolchain-dir TOOLCHAIN_DIR] [--symbols SYMBOLS] [--include INCLUDE] [--normalizer NORMALIZER] [--vram-delta VRAM_DELTA] [--image-name IMAGE_NAME] [--jobs JOBS] [--kmc-lane {hook,builtin,as,asn64}] [--source-template SOURCE_TEMPLATE] [--flags FLAGS] [--status-flags STATUS=FLAGS] [--rodata-map RODATA_MAP] [--infer-externals] [--only ONLY]
@@ -1811,11 +1869,8 @@ n64dk match-matrix session_id matrix [--project PROJECT] [--state-root STATE_ROO
 
 Random AST permutation search scored by the relocated instruction diff
 
-If `cpp` is absent from `PATH`, this command uses the configured KMC
-preprocessor when available. This applies to searches and proposal generation.
-
 ```text
-n64dk match-permute source [--rom ROM] [--project PROJECT] [--config CONFIG] [--toolchain-dir TOOLCHAIN_DIR] [--symbols SYMBOLS] [--include INCLUDE] [--normalizer NORMALIZER] [--vram-delta VRAM_DELTA] [--image-name IMAGE_NAME] [--jobs JOBS] --addr ADDR [--size SIZE] [--function FUNCTION] [--pipeline {kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as}] [--flags FLAGS] [--iterations ITERATIONS] [--seed SEED] [--max-mutations MAX_MUTATIONS] [--temperature TEMPERATURE] [--islands ISLANDS] [--keep KEEP] [--out OUT] [--replay-log REPLAY_LOG] [--proposal-log PROPOSAL_LOG] [--parent-score PARENT_SCORE]
+n64dk match-permute source [--rom ROM] [--project PROJECT] [--config CONFIG] [--toolchain-dir TOOLCHAIN_DIR] [--symbols SYMBOLS] [--include INCLUDE] [--normalizer NORMALIZER] [--vram-delta VRAM_DELTA] [--image-name IMAGE_NAME] [--jobs JOBS] --addr ADDR [--size SIZE] [--function FUNCTION] [--pipeline {kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+sn-asn64,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as,rsp-as}] [--flags FLAGS] [--iterations ITERATIONS] [--seed SEED] [--max-mutations MAX_MUTATIONS] [--temperature TEMPERATURE] [--islands ISLANDS] [--keep KEEP] [--out OUT] [--replay-log REPLAY_LOG] [--proposal-log PROPOSAL_LOG] [--parent-score PARENT_SCORE]
 ```
 
 | argument | value | required | default | description |
@@ -1834,7 +1889,7 @@ n64dk match-permute source [--rom ROM] [--project PROJECT] [--config CONFIG] [--
 | `--addr` | `ADDR` | yes |  | VRAM of the unit's .text (hex) |
 | `--size` | `SIZE` |  |  | text size (hex) |
 | `--function` | `FUNCTION` |  |  | C name of the function to permute (default: the one at --addr) |
-| `--pipeline` | `{kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as}` |  |  |  |
+| `--pipeline` | `{kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+sn-asn64,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as,rsp-as}` |  |  |  |
 | `--flags` | `FLAGS` |  |  |  |
 | `--iterations` | `ITERATIONS` |  | `200` |  |
 | `--seed` | `SEED` |  |  |  |
@@ -1926,7 +1981,7 @@ n64dk match-session-prepare-winner session_id output_dir [--state-root STATE_ROO
 Start a persistent standalone matching session
 
 ```text
-n64dk match-session-start source [--source-name SOURCE_NAME] [--rom ROM] [--project PROJECT] [--config CONFIG] [--toolchain-dir TOOLCHAIN_DIR] [--symbols SYMBOLS] [--include INCLUDE] [--normalizer NORMALIZER] [--vram-delta VRAM_DELTA] [--image-name IMAGE_NAME] [--jobs JOBS] [--addr ADDR] [--size SIZE] [--pipeline {kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as}] [--flags FLAGS] [--no-infer] [--state-root STATE_ROOT] [--details] [--strict-entry] [--summary-only] [--best-only] [--best-details] [--candidate CANDIDATE] [--exact-only]
+n64dk match-session-start source [--source-name SOURCE_NAME] [--rom ROM] [--project PROJECT] [--config CONFIG] [--toolchain-dir TOOLCHAIN_DIR] [--symbols SYMBOLS] [--include INCLUDE] [--normalizer NORMALIZER] [--vram-delta VRAM_DELTA] [--image-name IMAGE_NAME] [--jobs JOBS] [--addr ADDR] [--size SIZE] [--pipeline {kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+sn-asn64,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as,rsp-as}] [--flags FLAGS] [--no-infer] [--state-root STATE_ROOT] [--details] [--strict-entry] [--summary-only] [--best-only] [--best-details] [--candidate CANDIDATE] [--exact-only]
 ```
 
 | argument | value | required | default | description |
@@ -1945,7 +2000,7 @@ n64dk match-session-start source [--source-name SOURCE_NAME] [--rom ROM] [--proj
 | `--jobs` | `JOBS` |  |  | parallel builds (default: CPU count) |
 | `--addr` | `ADDR` |  |  | VRAM of the unit's .text (hex) |
 | `--size` | `SIZE` |  |  | text size in bytes (hex) |
-| `--pipeline` | `{kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as}` |  |  |  |
+| `--pipeline` | `{kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+sn-asn64,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as,rsp-as}` |  |  |  |
 | `--flags` | `FLAGS` |  |  |  |
 | `--no-infer` |  |  |  |  |
 | `--state-root` | `STATE_ROOT` |  |  | session store (default: <project>/.n64dk/match-sessions) |
@@ -2058,6 +2113,20 @@ n64dk ownership-ledger [--project PROJECT] [--image IMAGE] [--all] [--output OUT
 | `--all` |  |  |  | include every byte segment |
 | `--output` | `OUTPUT` |  |  |  |
 
+## pin-audit
+
+Compare the symbol pins of all manifest rows with one another: an address pinned under several names, a name pinned to several addresses, an address-spelled name pinned elsewhere; each row verifies alone, so only this sees them
+
+```text
+n64dk pin-audit manifests [manifests ...] [--fixed ADDR_LO:ADDR_HI] [--show SHOW]
+```
+
+| argument | value | required | default | description |
+|---|---|---|---|---|
+| `manifests` (positional) | `manifests [manifests ...]` | yes |  | matching manifests, or folders searched for matching*.tsv |
+| `--fixed` | `ADDR_LO:ADDR_HI` |  |  | compare only addresses in this range, mapped the same way for every unit (repeatable) |
+| `--show` | `SHOW` |  | `15` |  |
+
 ## profile-classify
 
 Classify a compiler/assembler/linker probe set with open-set abstention
@@ -2104,6 +2173,24 @@ n64dk project-gate [--project PROJECT] [--hook HOOK] [--machine] [--affected-uni
 | `--hook` | `HOOK` |  | `'full_gate'` |  |
 | `--machine` |  |  |  |  |
 | `--affected-unit` | `AFFECTED_UNIT` |  |  |  |
+
+## prototype-audit
+
+List calls that pass a different number of arguments than the callee's matched definition takes: a phantom argument read off a register is silent in GCC 2.x and makes the caller fail to match for what looks like a scheduling reason
+
+```text
+n64dk prototype-audit paths [paths ...] [--candidates PATH] [--show SHOW] [--by-callee] [--names NAMES] [--delta DELTA] [--fixed ADDR_LO:ADDR_HI:DELTA]
+```
+
+| argument | value | required | default | description |
+|---|---|---|---|---|
+| `paths` (positional) | `paths [paths ...]` | yes |  | matched C sources or folders of them (their definitions are the evidence) |
+| `--candidates` | `PATH` |  |  | sources still being worked on (near misses): only their calls are checked (repeatable) |
+| `--show` | `SHOW` |  | `30` | mismatches listed in text output |
+| `--by-callee` |  |  |  | list callees instead of calls: what each takes and what its callers pass |
+| `--names` | `NAMES` |  |  | names table keyed by ROM offset (apply-names): lets address-spelled calls in candidates find callees that have since been renamed |
+| `--delta` | `DELTA` |  |  | link delta of the candidates (with --names) |
+| `--fixed` | `ADDR_LO:ADDR_HI:DELTA` |  |  | address range that maps by its own delta (with --names; repeatable) |
 
 ## prototype-matrix
 
@@ -3082,6 +3169,29 @@ n64dk transplant-scan --rom ROM [--vram-delta VRAM_DELTA] --catalogue CATALOGUE 
 | `--no-verify` |  |  |  | scan and transfer only |
 | `--full` |  |  |  | do not truncate lists in the printed report |
 
+## try-source
+
+Compile one candidate and compare it with a ROM range given as ROM offset, size and the function's own link delta; print EXACT or a diff; --record stores it only if it is exact and free of assembly escapes
+
+```text
+n64dk try-source source --rom ROM [--project PROJECT] --rom-start ROM_START --size SIZE --delta DELTA [--pipeline PIPELINE] [--flags FLAGS] [--symbols SYMBOLS] [--lines LINES] [--record DIR] [--name NAME]
+```
+
+| argument | value | required | default | description |
+|---|---|---|---|---|
+| `source` (positional) | `source` | yes |  | candidate C source |
+| `--rom` | `ROM` | yes |  |  |
+| `--project` | `PROJECT` |  | `'.'` |  |
+| `--rom-start` | `ROM_START` | yes |  | ROM offset of the function (0x... or decimal) |
+| `--size` | `SIZE` | yes |  | bytes (0x... or decimal) |
+| `--delta` | `DELTA` | yes |  | link address minus ROM offset of this function (its own, not its container's) |
+| `--pipeline` | `PIPELINE` |  |  |  |
+| `--flags` | `FLAGS` |  |  | compiler flags (default: the lane's) |
+| `--symbols` | `SYMBOLS` |  |  | symbol file (repeatable) |
+| `--lines` | `LINES` |  | `60` | diff lines shown when not exact |
+| `--record` | `DIR` |  |  | store an exact, escape-free source in DIR and log it |
+| `--name` | `NAME` |  |  | name recorded with --record (default: the source's stem) |
+
 ## tu-reconstruct
 
 Prepare a first-class translation-unit reconstruction and whole-unit comparison plan
@@ -3197,6 +3307,19 @@ n64dk verify-run run [--project PROJECT] [--toolchain-dir TOOLCHAIN_DIR] [--symb
 | `--receipts` | `RECEIPTS` |  |  | receipt directory (default: RUN/receipts) |
 | `--include-assumed` |  |  |  | also require receipts for assumed results |
 | `--static` |  |  |  | check every digest without rebuilding |
+
+## volatile-audit
+
+Separate volatile qualifiers that are probably original (a global volatile in every unit that declares it) from devices (volatile in some units and plain in others, or a per-access volatile cast)
+
+```text
+n64dk volatile-audit paths [paths ...] [--show SHOW]
+```
+
+| argument | value | required | default | description |
+|---|---|---|---|---|
+| `paths` (positional) | `paths [paths ...]` | yes |  | C sources or folders of them |
+| `--show` | `SHOW` |  | `25` | globals listed in text output |
 
 ## workbench-diagnose
 

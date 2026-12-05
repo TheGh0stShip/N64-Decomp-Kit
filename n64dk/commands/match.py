@@ -28,6 +28,19 @@ from ..match import inventory as inventorymod
 from ..rom import Rom
 
 
+
+def _hex_size(text: str) -> int:
+    """``--size`` here is hexadecimal with or without ``0x``.  Other commands (``m2c-draft``,
+    ``iterate``, the workbench) read a bare number as decimal, so a bare all-digit value is the
+    one spelling that means two different sizes: say which one was taken."""
+    value = int(text, 16)
+    if text.isdigit() and value != int(text):
+        import sys
+        print(f"note: --size {text} is read as hexadecimal (0x{value:X} = {value} bytes); "
+              f"write 0x{value:X} to be unambiguous", file=sys.stderr)
+    return value
+
+
 def _sqlite_retry(action, attempts: int = 5, delay: float = 0.1):
     """Retry transient SQLite contention and return a visible warning on persistent failure."""
     import time
@@ -143,6 +156,39 @@ def _mapped_comparison_addr(resolved: dict, catalogue_addr: int, catalogue_shift
     return comparison
 
 
+def _validated_composite_data(raw_path: Path, row: dict, comparison_addr: int,
+                              raw_mapping: dict) -> tuple[bytes, int, str, str] | None:
+    """Find one composite sibling whose complete catalogue section equals the raw overlay.
+
+    The raw file remains the text authority.  A filename alone cannot establish that the
+    resident data in a composite belongs to this overlay, so require the existing full-section
+    anchor and a consistent boot-header address mapping before using it for data sections.
+    """
+    if raw_mapping["selected"]["authority"] != "raw-overlay":
+        return None
+    candidates = [raw_path.with_name(raw_path.stem + marker + raw_path.suffix)
+                  for marker in ("_composite", "-composite")]
+    candidates = [path for path in candidates if path.is_file()]
+    if len(candidates) > 1:
+        raise ValueError(f"ambiguous composite siblings for {raw_path}: "
+                         + ", ".join(str(path) for path in candidates))
+    if not candidates:
+        return None
+    candidate = candidates[0]
+    mapped = resolve_image_map(candidate, from_inventory(row))
+    if (mapped["selected"]["authority"] != "anchored-composite-region"
+            or int(mapped["linked_vram"], 0) != comparison_addr
+            or mapped["target_digest"] != raw_mapping["target_digest"]):
+        raise ValueError(f"composite sibling {candidate} does not preserve the raw overlay mapping")
+    image = Rom.load(candidate)
+    if image.checksum_ok() is False:
+        raise ValueError(f"composite sibling {candidate} has an invalid header checksum")
+    auxiliary = Target.from_rom(image)
+    if comparison_addr - auxiliary.delta != mapped["selected"]["offset"]:
+        raise ValueError(f"composite sibling {candidate} has an inconsistent boot-header mapping")
+    return image.data, auxiliary.delta, str(candidate), hashlib.sha256(image.data).hexdigest()
+
+
 def _setup(args):
     cfg = load_config(args.project, args.config, args.toolchain_dir)
     if args.normalizer:
@@ -150,6 +196,7 @@ def _setup(args):
     if args.include:
         cfg.include = list(dict.fromkeys([Path(cfg.project, i).resolve() for i in args.include] + cfg.include))
     rom_path = args.rom
+    explicit_rom = rom_path is not None
     if rom_path is None and getattr(args, "image_name", None):
         rom_path = configured_image_path(cfg.project, args.image_name)
     if rom_path is None:
@@ -165,7 +212,10 @@ def _setup(args):
     if image.checksum_ok() is False:
         raise SystemExit(f"{rom_path}: header checksum mismatch; not a clean base image")
     selected_delta = args.vram_delta if args.vram_delta is not None else cfg.vram_delta
-    if getattr(args, "addr", None) is not None and getattr(args, "size", None) is not None:
+    explicit_coordinates = (explicit_rom and args.vram_delta is not None
+                            and not getattr(args, "image_name", None))
+    if (getattr(args, "addr", None) is not None and getattr(args, "size", None) is not None
+            and not explicit_coordinates):
         inventory = inventorymod.build(cfg.project)
         rows = [row for row in inventory["functions"] if int(row["vram"], 0) == args.addr
                 and int(row["size"]) == args.size]
@@ -199,6 +249,21 @@ def _setup(args):
             args._catalogue_addr = args.addr
             args._comparison_addr = comparison_addr
     target = Target.from_rom(image, selected_delta)
+    resolved = getattr(args, "_resolved_mapping", None)
+    row = getattr(args, "_resolved_inventory_row", None)
+    if resolved is not None and row is not None:
+        try:
+            auxiliary = _validated_composite_data(cfg.rom, row, args._comparison_addr, resolved)
+        except ValueError as error:
+            # A composite sibling is optional: the selected raw overlay remains authoritative
+            # for .text.  Reject the sibling without making text-only matching unusable.  If the
+            # object owns initialized sections strict verification still uses the raw image, so
+            # absent/wrong data cannot become an exact result; retain the rejection for its proof.
+            auxiliary = None
+            target.auxiliary_error = str(error)
+        if auxiliary is not None:
+            (target.auxiliary_rom, target.auxiliary_delta,
+             target.auxiliary_path, target.auxiliary_digest) = auxiliary
     sym_files = [Path(s) for s in args.symbols] or cfg.symbols or symmod.discover(cfg.project)
     syms = symmod.load(sym_files)
     # real names (sin, cos, ...) must resolve to one address and agree with the code's identity
@@ -246,7 +311,7 @@ def _match_args(p):
     _common(p, rom_required=True)
     p.add_argument("--addr", type=lambda s: int(s, 16),
                    help="VRAM of the unit's .text (hex; default: search the ROM for the compiled code)")
-    p.add_argument("--size", type=lambda s: int(s, 16), help="text size in bytes (hex; default: compiled size)")
+    p.add_argument("--size", type=_hex_size, help="text size in bytes (hex; default: compiled size)")
     p.add_argument("--pipeline", choices=PIPELINES, help="build pipeline (default: first available)")
     p.add_argument("--flags", help="compiler flags (default: the toolchain profile's standard flags)")
     p.add_argument("--sweep", action="store_true",
@@ -493,7 +558,7 @@ def _session_start_args(p):
     _common(p, rom_required=True)
     p.add_argument("--addr", type=lambda value: int(value, 16),
                    help="VRAM of the unit's .text (hex)")
-    p.add_argument("--size", type=lambda value: int(value, 16), help="text size in bytes (hex)")
+    p.add_argument("--size", type=_hex_size, help="text size in bytes (hex)")
     p.add_argument("--pipeline", choices=PIPELINES)
     p.add_argument("--flags")
     p.add_argument("--no-infer", action="store_true")
@@ -971,7 +1036,7 @@ def _permute_args(p):
     p.add_argument("source", help="C source containing the function")
     _common(p, rom_required=True)
     p.add_argument("--addr", required=True, type=lambda s: int(s, 16), help="VRAM of the unit's .text (hex)")
-    p.add_argument("--size", type=lambda s: int(s, 16), help="text size (hex)")
+    p.add_argument("--size", type=_hex_size, help="text size (hex)")
     p.add_argument("--function", help="C name of the function to permute (default: the one at --addr)")
     p.add_argument("--pipeline", choices=PIPELINES)
     p.add_argument("--flags")

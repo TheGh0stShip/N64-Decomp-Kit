@@ -148,7 +148,46 @@ def _discover_cached(project: Path) -> tuple[Path, ...]:
             if root.is_dir():
                 found += sorted(p for p in _walk(root, pattern)
                                 if not {".toolchain", "build"} & set(p.relative_to(project).parts))
-    return tuple(dict.fromkeys(found))
+    return tuple(_drop_foreign_repositories(project, list(dict.fromkeys(found))))
+
+
+def _nested_repository(project: Path, path: Path) -> Path | None:
+    """The nested repository (submodule, vendored checkout, research clone) holding ``path``."""
+    for parent in path.parents:
+        if parent == project or project not in parent.parents:
+            return None
+        if os.path.lexists(parent / ".git"):
+            return parent
+    return None
+
+
+def _drop_foreign_repositories(project: Path, found: list[Path]) -> list[Path]:
+    """Leave out the symbol files of a nested repository that describes another program.
+
+    A nested checkout may be this game's own reference material (a recompilation project's
+    function boundaries) or another program altogether (a donor game vendored for its library
+    sources).  The second kind is recognised by what it says: it gives a name the project's own
+    files define a different address.  One such name would make every match in the project fail
+    as ambiguous, so the whole nested repository is left out."""
+    own = [path for path in found if _nested_repository(project, path) is None]
+    if len(own) == len(found):
+        return found
+    try:
+        mine = dict(load(own, SymbolMap(infer_names=False)))
+    except (OSError, ValueError):
+        return found
+    foreign: set[Path] = set()
+    for path in found:
+        root = _nested_repository(project, path)
+        if root is None or root in foreign:
+            continue
+        try:
+            theirs = dict(load([path], SymbolMap(infer_names=False)))
+        except (OSError, ValueError):
+            continue
+        if any(name in mine and mine[name] != address for name, address in theirs.items()):
+            foreign.add(root)
+    return [path for path in found if _nested_repository(project, path) not in foreign]
 
 
 def _walk(root: Path, pattern: str):

@@ -128,6 +128,33 @@ catalogues = ["config/functions.toml"]
             self.assertEqual(explained["selected"]["authority"], "raw-overlay")
             self.assertFalse(explained["ambiguous"])
 
+    def test_image_map_uses_declared_delta_for_catalogue_with_relative_rom(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name); (root / "config").mkdir()
+            image = root / "loaded.bin"
+            image.write_bytes(b"\0" * 0x1000 + struct.pack(">III", 0x24020001, 0x03E00008, 0))
+            (root / "config" / "functions.toml").write_text('''
+[[section]]
+name = "code"
+rom = 0
+vram = 0x80001000
+size = 12
+functions = [
+  { name = "leaf", vram = 0x80001000, size = 12 },
+]
+''')
+            (root / "n64dk.toml").write_text('''
+[images.main]
+path = "loaded.bin"
+vram_delta = 0x80000000
+catalogue = "config/functions.toml"
+''')
+            explained = image_map_explain(Namespace(
+                project=name, image="main", image_file=None, function="leaf"))
+            self.assertEqual(explained["selected"]["offset"], 0x1000)
+            self.assertEqual(explained["mapping"]["coordinates"]["image_vram_delta"], "0x80000000")
+            self.assertTrue(explained["safe"])
+
     def test_gate_policy_fails_closed_and_executes_in_order(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)

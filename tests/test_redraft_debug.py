@@ -353,9 +353,12 @@ class LiteralPoolTest(unittest.TestCase):
 
 class GccFormsTest(RoundTrip, unittest.TestCase):
     """The forms above on the lane of the title they were established on (KMC GCC with the SN assembler: the
-    two assemblers expand ``lh sym+off($reg)`` differently, and the translator reads the SN expansion)."""
+    two assemblers expand ``lh sym+off($reg)`` differently, and the translator reads the SN expansion).
+    The title's rows enable the converter's ``FP32-PAIR`` feature (a double moved as two words); since that
+    became opt-in the lane has to ask for it here as well, or the ``double_*`` forms compile to
+    ``ldc1``/``sdc1`` and the translator rightly declines them."""
     module = redraft_gcc_debug
-    pipeline, flags, key = "kmc+asn64", ["-O0", "-G0", "-mips3", "-mgp32", "-mfp32"], "kmc"
+    pipeline, flags, key = "kmc+asn64", ["-O0", "-G0", "-mips3", "-mgp32", "-mfp32", "--normalizer-enable-FP32-PAIR"], "kmc"
     expected = ()
     FORM_GAPS = ()                         # forms of GCC_FORMS not yet reproduced (none is allowed to be silent)
 

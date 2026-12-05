@@ -69,7 +69,8 @@ def manifest_verify(args):
             local = declared.copy()
             local.update(unit.spec.symbols)
             verdict = verifymod.strict_compare(elf, target.rom, target.vram_to_rom, unit.vram, unit.size, local,
-                                               unit.spec.section_bases, unit.section_sizes or None, starts)
+                                               unit.spec.section_bases, unit.section_sizes or None, starts,
+                                               unit.spec.foreign_symbols, accept_alignment_padding=True)
             row["verdict"], row["detail"], row["_verdict"] = verdict.verdict, verdict.as_dict(), verdict
     counts, byte_counts = Counter(r["verdict"] for r in rows), Counter()
     for row in rows:

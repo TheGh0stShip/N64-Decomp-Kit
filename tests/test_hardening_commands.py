@@ -89,7 +89,6 @@ class StdoutOutputTests(unittest.TestCase):
             transform_apply(argparse.Namespace(source="a.c", output="-", proposal="p.json", inverse=None,
                                                max_edits=1, max_changed_characters=1))
 
-
     def test_failed_batch_json_includes_results_and_fails_the_gate(self):
         from n64dk.cli import main
         from n64dk.match.engine import Target
@@ -164,8 +163,78 @@ class ImageSelectionTests(unittest.TestCase):
             args = parser.parse_args(base + ["--image-name", "overlay1"])
             _setup(args)
             self.assertEqual(args._resolved_inventory_row["image"], "overlay1")
+            from unittest.mock import patch
+            args = parser.parse_args(base + ["--image-name", "overlay1"])
+            with patch("n64dk.commands.match._validated_composite_data",
+                       side_effect=ValueError("sibling does not preserve raw mapping")):
+                _, target, _, _ = _setup(args)
+            self.assertEqual(target.auxiliary_error, "sibling does not preserve raw mapping")
+            self.assertIsNone(target.auxiliary_rom)
             with self.assertRaises(SystemExit):
                 _setup(parser.parse_args(base + ["--image-name", "nope"]))
+
+    def test_explicit_rom_and_delta_override_inventory_mapping(self):
+        import struct
+        from n64dk.commands.match import _match_args, _setup
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            rom = bytearray(0x102000)
+            struct.pack_into(">II", rom, 0, 0x80371240, 0)
+            struct.pack_into(">I", rom, 8, 0x80000400)
+            (root / "analysis.z64").write_bytes(rom)
+            (root / "config").mkdir()
+            (root / "config/functions_resident.toml").write_text(
+                '[[section]]\nvram = 0x80000400\nrom = 0\nsize = 0x1000\n'
+                'functions = [{ name = "f", vram = 0x80000500, size = 0xC }]\n'
+            )
+            parser = argparse.ArgumentParser()
+            _match_args(parser)
+            args = parser.parse_args([
+                "x.c", "--project", str(root), "--rom", str(root / "analysis.z64"),
+                "--addr", "80000500", "--size", "C", "--vram-delta", "0x7FFFF400",
+            ])
+            _, target, _, _ = _setup(args)
+            self.assertEqual(target.delta, 0x7FFFF400)
+            self.assertFalse(hasattr(args, "_resolved_inventory_row"))
+
+
+class CompositeAuxiliaryImageTests(unittest.TestCase):
+    def test_anchored_sibling_is_used_only_after_full_overlay_identity_check(self):
+        import struct
+        from n64dk.commands.match import _validated_composite_data
+        from n64dk.match.layout import Layout, resolve_image_map
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            raw_path = root / "overlay_5.z64"
+            composite_path = root / "overlay_5_composite.z64"
+            raw = bytearray(0x101000)
+            composite = bytearray(0x101000)
+            for image, entry in ((raw, 0x80002400), (composite, 0x80000400)):
+                struct.pack_into(">II", image, 0, 0x80371240, 0)
+                struct.pack_into(">I", image, 8, entry)
+            payload = bytes(range(0x100))
+            raw[0x1000:0x1100] = payload
+            composite[0x3000:0x3100] = payload
+            composite[0x1800:0x1804] = b"data"
+            raw_path.write_bytes(raw)
+            composite_path.write_bytes(composite)
+            layout = Layout("overlay5", 0x1000, 0x80002400, 0x100, 0x80002410, 0xC)
+            row = {"image": "overlay5", "section_rom": "0x1000", "section_vram": "0x80002400",
+                   "section_size": 0x100, "vram": "0x80002410", "size": 0xC}
+            mapping = resolve_image_map(raw_path, layout)
+            data, delta, path, digest = _validated_composite_data(raw_path, row, 0x80002410, mapping)
+            self.assertEqual((delta, data[0x1800:0x1804]), (0x7FFFF400, b"data"))
+            self.assertEqual(path, str(composite_path))
+            self.assertEqual(len(digest), 64)
+            composite[0x3001] ^= 1
+            composite_path.write_bytes(composite)
+            with self.assertRaisesRegex(ValueError, "ambiguous composite image mapping"):
+                _validated_composite_data(raw_path, row, 0x80002410, mapping)
+            composite[0x3001] ^= 1
+            composite_path.write_bytes(composite)
+            (root / "overlay_5-composite.z64").write_bytes(composite)
+            with self.assertRaisesRegex(ValueError, "ambiguous composite siblings"):
+                _validated_composite_data(raw_path, row, 0x80002410, mapping)
 
 
 @unittest.skipIf(_kmc_root() is None, "KMC GCC toolchain not configured (N64DK_TOOLCHAIN)")

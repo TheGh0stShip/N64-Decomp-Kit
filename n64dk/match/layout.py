@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass, asdict
 from pathlib import Path
 
@@ -32,6 +33,11 @@ def _raw_sibling(path: Path) -> Path | None:
     return None
 
 
+def _image_name(value: str) -> str:
+    """Normalize logical/file image names for composite-sibling ownership checks."""
+    return re.sub(r"[^a-z0-9]", "", value.lower())
+
+
 def resolve_image_map(path: str | Path, layout: "Layout", data: bytes | None = None,
                       raw_data: bytes | None = None) -> dict:
     """Resolve physical bytes using an anchored image region, never a VRAM guess alone."""
@@ -42,6 +48,10 @@ def resolve_image_map(path: str | Path, layout: "Layout", data: bytes | None = N
     header_vram = int.from_bytes(data[8:12], "big") if len(data) >= 12 else None
     composite_image = any(marker in image_path.stem.lower()
                           for marker in ("composite", "with_resident", "resident_rodata"))
+    sibling = _raw_sibling(image_path)
+    sibling_owns_image = bool(
+        sibling and _image_name(sibling.stem) == _image_name(layout.image)
+    )
     candidates: list[dict] = []
 
     def add(authority: str, offset: int, linked_vram: int | None, transform: str,
@@ -59,11 +69,16 @@ def resolve_image_map(path: str | Path, layout: "Layout", data: bytes | None = N
 
     add("raw-overlay", raw_offset, layout.section_vram,
         "section_rom + (catalogue_vram - catalogue_base)", ["catalogue"],
-        not composite_image)
-    sibling = _raw_sibling(image_path)
+        not composite_image or bool(sibling and not sibling_owns_image))
     region_offset = None
     raw_target_digest = None
-    if sibling:
+    # A composite may contain a different overlay in addition to the logical
+    # image requested here.  Only let its raw sibling establish the canonical
+    # anchor when that sibling actually names this logical image.  For example,
+    # overlay_4.z64 owns logical image ``overlay4``; overlay_2.z64 must not
+    # redirect logical image ``resident`` merely because the configured file is
+    # named overlay_2_composite.z64.
+    if sibling_owns_image:
         raw_data = sibling.read_bytes() if raw_data is None else raw_data
         payload = raw_data[layout.section_rom:layout.section_rom + layout.section_size]
         positions = []
@@ -220,9 +235,71 @@ def _entry_evidence(data: bytes, layout: Layout, function_offset: int | None = N
     defined = {0, 4, 5, 6, 7, 28, 29, 31}  # zero, ABI args, gp, sp, ra
     suspicious = set()
     suspicious_sites = []
-    restored_without_save = set()
-    saved_to_stack = set()
     code = data[start_off:start_off + layout.function_size]
+    # Saved-register live-in analysis below intentionally stops at the first
+    # control transfer.  Frame ownership cannot: a shared tail can call a
+    # helper before reaching its inherited epilogue.  Scan the whole owned
+    # interval for stack saves/restores first, then reject any restore whose
+    # corresponding save is absent anywhere in the interval.
+    frame_saved = set()
+    frame_restored = set()
+    frame_allocated = False
+    frame_released = False
+    first_frame_allocation = None
+    frame_release_sites = []
+    external_tail_jump_sites = []
+    link_sites = []
+    ra_copied_before_first_link = False
+    interval_defined = set(defined)
+    interval_saved_reads = set()
+    interval_instructions = list(mips.instructions(code, entry))
+    for index, ins in enumerate(interval_instructions):
+        if ins.doesLink():
+            link_sites.append(index)
+        elif not link_sites:
+            destination = ins.getDestinationGpr()
+            reads_ra = ((ins.readsRs() and mips.reg(ins.rs) == 31) or
+                        (ins.readsRt() and mips.reg(ins.rt) == 31))
+            if destination is not None and mips.reg(destination) != 31 and reads_ra:
+                ra_copied_before_first_link = True
+        if (ins.getOpcodeName() in {"addiu", "daddiu"}
+                and mips.reg(ins.rs) == 29 and mips.reg(ins.rt) == 29):
+            immediate = ins.getImmediate()
+            signed_immediate = immediate - 0x10000 if immediate & 0x8000 else immediate
+            frame_allocated |= signed_immediate < 0
+            frame_released |= signed_immediate > 0
+            if signed_immediate < 0 and first_frame_allocation is None:
+                first_frame_allocation = index
+            if signed_immediate > 0:
+                frame_release_sites.append(index)
+        if ins.isJumpWithAddress() and not ins.doesLink():
+            target = ins.getInstrIndexAsVram()
+            if not entry <= target < entry + layout.function_size:
+                external_tail_jump_sites.append(index)
+        preservation = ins.doesStore() and mips.reg(ins.rs) == 29 and ins.readsRt()
+        if preservation:
+            source_value = mips.reg(ins.rt)
+            if source_value in set(range(16, 24)) | {30, 31}:
+                frame_saved.add(source_value)
+        for attr in ("rs", "rt", "rd"):
+            reads = getattr(ins, "reads" + attr.upper()[0] + attr[1:], None)
+            if not (reads and reads()):
+                continue
+            value = mips.reg(getattr(ins, attr))
+            if preservation and attr == "rt" and value in set(range(16, 24)) | {30, 31}:
+                continue
+            if value in set(range(16, 24)) | {30}:
+                interval_saved_reads.add(value)
+        destination = ins.getDestinationGpr()
+        if destination is not None:
+            destination_value = mips.reg(destination)
+            interval_defined.add(destination_value)
+            if (ins.doesLoad() and mips.reg(ins.rs) == 29
+                    and destination_value in set(range(16, 24)) | {30, 31}):
+                frame_restored.add(destination_value)
+    restored_without_save = frame_restored - frame_saved
+    definite_interval_live_ins = interval_saved_reads - interval_defined
+    saved_to_stack = set()
     for ins in mips.instructions(code, entry):
         preservation = ins.doesStore() and mips.reg(ins.rs) == 29 and ins.readsRt()
         if preservation:
@@ -242,16 +319,36 @@ def _entry_evidence(data: bytes, layout: Layout, function_offset: int | None = N
         destination = ins.getDestinationGpr()
         if destination is not None:
             destination_value = mips.reg(destination)
-            if (ins.doesLoad() and destination_value in set(range(16, 24)) | {30}
-                    and mips.reg(ins.rs) == 29 and destination_value not in saved_to_stack):
-                restored_without_save.add(destination_value)
             defined.add(destination_value)
         if ins.hasDelaySlot():
             break
+    suspicious.update(definite_interval_live_ins)
+    if definite_interval_live_ins:
+        for value in sorted(definite_interval_live_ins):
+            if not any(site["register"] == value for site in suspicious_sites):
+                suspicious_sites.append({"address": None,
+                                         "instruction": "read in owned interval without any definition",
+                                         "register": value})
     if suspicious:
         reasons.append("saved_register_read_before_definition")
     if restored_without_save:
         reasons.append("saved_register_restore_without_save")
+    if frame_allocated and not frame_released:
+        reasons.append("frame_allocation_without_release")
+    tail_jump_before_release = bool(
+        first_frame_allocation is not None and
+        any(index >= first_frame_allocation and
+            not any(first_frame_allocation < release <= index + 1
+                    for release in frame_release_sites)
+            for index in external_tail_jump_sites)
+    )
+    if tail_jump_before_release:
+        reasons.append("tail_jump_before_frame_release")
+    call_without_ra_preservation = bool(
+        link_sites and 31 not in frame_saved and not ra_copied_before_first_link
+    )
+    if call_without_ra_preservation:
+        reasons.append("call_without_ra_preservation")
     first_names = [ins.getOpcodeName() for ins in list(mips.instructions(code, entry))[:4]]
     if (suspicious or restored_without_save) and any(name in {"lw", "ld", "lwc1", "ldc1"} for name in first_names):
         reasons.append("epilogue_without_prologue")
@@ -266,7 +363,10 @@ def _entry_evidence(data: bytes, layout: Layout, function_offset: int | None = N
             "predecessor_fallthrough": predecessor_fallthrough,
             "saved_register_live_ins": sorted(suspicious),
             "saved_register_diagnostics": suspicious_sites,
-            "saved_register_restores": sorted(restored_without_save)}
+            "saved_register_restores": sorted(restored_without_save),
+            "frame_allocation_without_release": frame_allocated and not frame_released,
+            "tail_jump_before_frame_release": tail_jump_before_release,
+            "call_without_ra_preservation": call_without_ra_preservation}
 
 
 @dataclass(frozen=True)
