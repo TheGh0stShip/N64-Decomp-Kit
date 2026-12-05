@@ -41,6 +41,10 @@ those). Try both lanes for every function; a unit already covered by an assembly
   gives fresh pseudos; one expression lets a value die earlier and share a register.
 - Loads follow source order while stores to distinct fields reorder: permute the source order of assignments to
   move loads. A store the target keeps first in a join block was written in each branch.
+- When a function needs both an unsigned quotient and remainder, try computing the remainder as
+  `value - quotient * divisor` with the quotient already assigned. In a matching KMC glyph routine,
+  one branch uses that expression and the other uses `%`. The forms alter register assignment and
+  scheduling even for the same constant divisor.
 - A parameter copied into a local (`T *p = arg0;`) changes where its saved-register copy is made; the position
   of that copy relative to the first call decides whether reorg puts it in the delay slot.
 - Pointer walks vs indexing: a strength-reduced induction pointer comes from `a[i]` indexing; `p++` keeps a
