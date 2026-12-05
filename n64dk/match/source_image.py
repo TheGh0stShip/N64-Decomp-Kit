@@ -64,23 +64,33 @@ def _prepare(span: SourceSpan, cfg: Config, work: Path) -> tuple[Elf, dict[str, 
 
 
 def _binding_errors(elf: Elf, section: Section, bases: dict[str, int], symbols: dict[str, int],
-                    ambiguous: dict[str, tuple[int, ...]]) -> set[str]:
-    errors = set()
-    for _, kind, index, _ in elf.relocations(section):
+                    ambiguous: dict[str, tuple[int, ...]]) -> list[str]:
+    errors: dict[str, list[tuple[int, int]]] = {}
+    for offset, kind, index, _ in elf.relocations(section):
         symbol = elf.symbols[index]
+        site = (offset, kind)
         if 0 < symbol.section < len(elf.sections):
             name = elf.sections[symbol.section].name
             if name not in bases:
-                errors.add(f"refers to an unplaced {name}")
+                errors.setdefault(f"refers to an unplaced {name}", []).append(site)
         elif symbol.section != 0xFFF1 and symbol.name not in symbols:
             if addresses := ambiguous.get(symbol.name):
                 owners = ", ".join(f"0x{address:08X}" for address in addresses)
-                errors.add(f"ambiguous symbol {symbol.name} has source definitions at {owners}")
+                reason = f"ambiguous symbol {symbol.name} has source definitions at {owners}"
             else:
-                errors.add(f"undefined symbol {symbol.name}")
+                reason = f"undefined symbol {symbol.name}"
+            errors.setdefault(reason, []).append(site)
         if kind in GP_RELATIVE and GP_SYMBOL not in symbols:
-            errors.add(f"undefined symbol {GP_SYMBOL}")
-    return errors
+            errors.setdefault(f"undefined symbol {GP_SYMBOL}", []).append(site)
+
+    reports = []
+    for reason, sites in sorted(errors.items()):
+        unique = sorted(set(sites))
+        locations = ", ".join(f"+0x{offset:X} (type {kind})" for offset, kind in unique[:8])
+        if len(unique) > 8:
+            locations += f", {len(unique) - 8} more"
+        reports.append(f"{reason} at relocation sites {locations}")
+    return reports
 
 
 def link_image(start: int, size: int, spans: list[SourceSpan], cfg: Config,
@@ -132,7 +142,7 @@ def link_image(start: int, size: int, spans: list[SourceSpan], cfg: Config,
                 if section.name not in bases:
                     errors.append(f"{unit.name}@0x{unit.vram:X}: unplaced initialized {section.name}")
                     continue
-                for error in sorted(_binding_errors(elf, section, bases, pinned, ambiguous)):
+                for error in _binding_errors(elf, section, bases, pinned, ambiguous):
                     errors.append(f"{unit.name}@0x{unit.vram:X}: {section.name}: {error}")
         if errors:
             raise SourceLinkError("incomplete relocation declarations:\n  " + "\n  ".join(errors))

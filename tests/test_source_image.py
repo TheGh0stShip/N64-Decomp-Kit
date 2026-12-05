@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from n64dk.elf import Elf, R_MIPS_26, R_MIPS_32
+from n64dk.elf import Elf, R_MIPS_26, R_MIPS_32, R_MIPS_GPREL16
 from n64dk.match.manifest import Unit
 from n64dk.match.pipeline import BuildSpec
 from n64dk.match.relink import write_elf
@@ -125,8 +125,18 @@ class SourceImageTests(unittest.TestCase):
             self.run_link(spans, {"a": a, "b": b}, 12)
         message = str(failure.exception)
         self.assertEqual(message.count("undefined symbol callee"), 1)
+        self.assertIn("undefined symbol callee at relocation sites +0x0 (type 2), +0x4 (type 2)", message)
         self.assertIn("a@0x80000400: .rodata: undefined symbol table", message)
         self.assertIn("b@0x80000408: .text: undefined symbol state", message)
+
+    def test_gp_relocation_reports_both_missing_inputs_at_the_same_site(self):
+        span = self.span("a", self.base, bytes(4))
+        blob = write_elf([(".text", bytes(4), 6, 4, 0)],
+                         [("state", 0, 0, None, 1, 1)], {".text": [(0, R_MIPS_GPREL16, "state")]})
+        with self.assertRaises(SourceLinkError) as failure:
+            self.run_link([span], {"a": blob}, 4)
+        for symbol in ("state", "_gp"):
+            self.assertIn(f"undefined symbol {symbol} at relocation sites +0x0 (type 7)", str(failure.exception))
 
     def test_short_section_cannot_synthesize_owned_zero_bytes(self):
         span = self.span("a", self.base, b"code" + bytes(4))
