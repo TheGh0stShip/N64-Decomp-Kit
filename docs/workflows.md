@@ -91,6 +91,16 @@ operands. Keeping the glyph assignment and subtraction in two statements preserv
 instruction order. Fusing them into one initialization grew the output by four bytes. The
 equivalent signed and unsigned interval tests both matched with the other choices fixed.
 
+## Check a call across program images
+
+Resolve the caller's linked address and its instruction's call target in the image that is
+actually loaded. A separately catalogued overlay can give the same code a different address.
+Check the argument registers before the transfer and in its delay slot, then follow values the
+wrapper leaves in those registers. In Madden, an exact caller set `a2` before entering an
+exact wrapper whose C signature omitted the third argument. The wrapper also left `a2` intact
+until its next call. Declaring and forwarding the argument preserved all 180 original bytes.
+Keep the verification anchored to the full units and any linked data those units reference.
+
 ## Bare-ROM run
 
 A title nobody has worked on: `decompile-init` surveys the ROM and writes a project,
