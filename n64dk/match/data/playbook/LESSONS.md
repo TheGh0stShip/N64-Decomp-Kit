@@ -12,6 +12,10 @@
 - If an absolute-value expression negates the destination register but retail negates the input
   register, try a copy followed by a conditional negation. Give distinct loops their own temporaries
   when reusing a temporary causes GCC to coalesce the input and output.
+- When a coordinate filter and a distance calculation share a loop, try separate locals for the
+  signed delta used by the filter and the distance used by later comparisons. An inlined helper
+  with an explicit signed absolute-value branch can preserve those lifetimes through KMC scheduling.
+  Check the full function and any switch table after making the change.
 - A lone operand reversal in an address addition can still block a byte match. An odd-vertex lookup
   reproduced the target order when written as a 32-bit byte offset plus the base address. Verify the
   stride, alignment, and target pointer width before trying this form.
