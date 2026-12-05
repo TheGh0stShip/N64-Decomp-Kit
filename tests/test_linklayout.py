@@ -159,6 +159,27 @@ class GapTests(unittest.TestCase):
         self.assertEqual(ll.infer_gap(0x60, 0x90, data=bytes(0x30))["kind"], "zero-fill")
         self.assertEqual(ll.infer_gap(0x40, 0x3C)["kind"], "overlap")
 
+    def test_nonzero_word_after_return_is_an_alignment_candidate(self):
+        graph = ll.LinkGraph()
+        graph.add_segment("main", TEXT)
+        for name, start, size in (("A", 0, 0xC), ("B", 0x10, 0xC), ("C", 0x20, 0xC)):
+            graph.add_unit(name, "main")
+            graph.add_piece(name, ".text", TEXT + start, size)
+        image = words(0, 0x03E00008, 0x24420001, 0xFED0FF1F, 0, 0, 0x24420001, 0x11111111, 0, 0, 0)
+        graph.derive(lambda _segment, start, size: image[start - TEXT:start - TEXT + size])
+        candidate, other = graph.holes
+        self.assertEqual(candidate["kind"], "content")
+        self.assertEqual(candidate["alignment_candidate"],
+                         {"alignments": [8, 16], "after_return_delay_slot": True})
+        self.assertEqual(other["kind"], "content")
+        self.assertNotIn("alignment_candidate", other)
+        self.assertTrue(any(unit.kind == "raw" for unit in graph.units.values()))
+
+        graph.add_unit("literal", "main")
+        graph.add_piece("literal", ".rodata", TEXT + 0xC, 4)
+        graph.derive(lambda _segment, start, size: image[start - TEXT:start - TEXT + size])
+        self.assertNotIn("alignment_candidate", graph.holes[0])
+
     def test_alignment_gap_inference_and_holes(self):
         base = 0x80000000
         image = bytearray(0x100)

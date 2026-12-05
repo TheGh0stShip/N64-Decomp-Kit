@@ -282,8 +282,8 @@ class LinkGraph:
         self.holes, self.alignments = [], []
 
     def derive(self, read=None, max_align: int = 16, materialize: bool = True) -> None:
-        """Constraints from placed pieces.  ``read(segment, vram, size) -> bytes | None`` gives the
-        bytes of a gap (None: unknown).  ``max_align``: the largest input-section alignment a gap
+        """Constraints from placed pieces.  ``read(segment, vram, size) -> bytes | None`` gives
+        image bytes (None: unknown).  ``max_align``: the largest input-section alignment a gap
         may be explained by.  ``materialize``: unattributed content between exact pieces becomes a
         ``raw`` unit.  Runs once until the graph changes."""
         if self._derived:
@@ -347,8 +347,16 @@ class LinkGraph:
                                             "alignment_min": gap["alignment_min"], "alignments": gap["alignments"],
                                             "fill": gap["gap"], "zero": gap["zero"]})
             else:
-                self.holes.append({"segment": segment, "section": section, "start": hx(p.end), "size": gap["gap"],
-                                   "kind": gap["kind"], "after": p.unit, "before": q.unit})
+                hole = {"segment": segment, "section": section, "start": hx(p.end), "size": gap["gap"],
+                        "kind": gap["kind"], "after": p.unit, "before": q.unit}
+                if gap["kind"] == "content" and section == ".text" and gap["gap"] == 4 and p.size >= 8:
+                    possible = infer_gap(p.end, q.start, q.align, max_align)["alignments"]
+                    tail = read(segment, p.end - 8, 8) if possible else None
+                    if tail and len(tail) == 8 and tail[:4] == b"\x03\xE0\x00\x08" and not any(
+                            piece.section != ".text" and piece.placed and self.units[piece.unit].segment == segment
+                            and piece.start < q.start and p.end < piece.end for piece in self.pieces):
+                        hole["alignment_candidate"] = {"alignments": possible, "after_return_delay_slot": True}
+                self.holes.append(hole)
                 if gap["kind"] == "content" and materialize:
                     raw.append((segment, section, p, q, confidence))
 
