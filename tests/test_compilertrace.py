@@ -116,6 +116,23 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(insns[2]["kind"], "jump_insn")
         self.assertEqual(ct.parse_rtl(GREG)["pp_add"][0]["code"], 33)
 
+    def test_rtl_keeps_copies_nested_in_delayed_branch_sequences(self):
+        text = """
+;; Function f
+(insn 400 5 8 (sequence[
+    (jump_insn 12 5 13 (set (pc) (label_ref 20)) 297 {jump} (nil) (nil))
+    (insn/s 17 12 8 (set (reg:SI 2 v0)
+        (ashift:SI (reg:SI 17 s1) (const_int 16))) 181 {ashlsi3} (nil) (nil))
+  ]) -1 (nil) (nil))
+(insn 17 16 18 (set (reg:SI 2 v0)
+    (ashift:SI (reg:SI 17 s1) (const_int 16))) 181 {ashlsi3} (nil) (nil))
+"""
+        insns = ct.parse_rtl(text)["f"]
+        self.assertEqual([row["uid"] for row in insns], [400, 12, 17, 17])
+        self.assertEqual([row.get("sequence_uid") for row in insns], [None, 400, 400, None])
+        self.assertEqual(insns[2]["regs"], [2, 17])
+        self.assertEqual(insns[2]["code"], 181)
+
     def test_asm(self):
         rows = ct.parse_asm(ASM)["pp_add"]
         self.assertEqual([r["mnemonic"] for r in rows], ["j", "addu"])

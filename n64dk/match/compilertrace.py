@@ -122,6 +122,7 @@ def _forms(text: str):
 
 _FUNCTION = re.compile(r"^;; Function (\S+)", re.MULTILINE)
 _HEAD = re.compile(r"^\((insn|jump_insn|call_insn|code_label|note|barrier)(?:/\w+)*\s+(\d+)\s+(\d+)\s+(\d+)")
+_SEQUENCE = re.compile(r"\s*\(sequence\s*\[")
 _LINE_NOTE = re.compile(r'^\(note(?:/\w+)*\s+\d+\s+\d+\s+\d+\s+\(?"([^"]+)"\)?\s+(\d+)\s*\)')
 _NOTE_KIND = re.compile(r"(NOTE_INSN_\w+)")
 _REG = re.compile(r"\(reg(?:/[a-z]+)*:([A-Z][A-Z0-9]*)\s+(\d+)")
@@ -131,7 +132,8 @@ _CODE = re.compile(r"\)\s+(-?\d+)\s+\{?")
 def parse_rtl(text: str) -> dict[str, list[dict]]:
     """``{function: [insn]}`` from one pass dump.  An insn is ``{uid, kind, file, line, regs, code,
     text}``; ``line`` is the line of the last line note before it (None before the first);
-    notes and barriers are kept only as line carriers."""
+    notes and barriers are kept only as line carriers. Sequence members carry their wrapper UID
+    in ``sequence_uid``, including copied instructions carried into delay slots."""
     marks = [(match.start(), match.group(1)) for match in _FUNCTION.finditer(text)]
     out: dict[str, list[dict]] = {}
     for number, (begin, name) in enumerate(marks):
@@ -150,13 +152,23 @@ def parse_rtl(text: str) -> dict[str, list[dict]]:
                 continue
             if kind == "barrier" or len(insns) >= MAX_INSNS:
                 continue
-            regs = sorted({int(found.group(2)) for found in _REG.finditer(form)})
-            code = None
-            if kind != "code_label":
-                tail = _CODE.findall(form)
-                code = int(tail[-1]) if tail else None
-            insns.append({"uid": uid, "kind": kind, "file": source, "line": line, "regs": regs, "code": code,
-                          "text": " ".join(form.split())[:TEXT]})
+            forms = [(form, head, None)]
+            sequence = _SEQUENCE.match(form, head.end())
+            if sequence:
+                for _, member in _forms(form[sequence.end():]):
+                    child = _HEAD.match(member)
+                    if child and child.group(1) in ("insn", "jump_insn", "call_insn"):
+                        forms.append((member, child, uid))
+            for item, item_head, sequence_uid in forms[:MAX_INSNS - len(insns)]:
+                kind = item_head.group(1)
+                regs = sorted({int(found.group(2)) for found in _REG.finditer(item)})
+                tail = _CODE.findall(item) if kind != "code_label" else []
+                row = {"uid": int(item_head.group(2)), "kind": kind, "file": source, "line": line,
+                       "regs": regs, "code": int(tail[-1]) if tail else None,
+                       "text": " ".join(item.split())[:TEXT]}
+                if sequence_uid is not None:
+                    row["sequence_uid"] = sequence_uid
+                insns.append(row)
         out[name] = insns
     return out
 
