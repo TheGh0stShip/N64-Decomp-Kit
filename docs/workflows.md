@@ -84,6 +84,13 @@ and conversion made that control eight bytes longer. Compare the complete reloca
 before giving source credit. To test whether a changed search still selects the same values,
 run its actual lookup routine and tables where available and compare call arguments and results.
 
+For a register-only residual, test local reuse and integer assignments independently. Madden's
+resident resource stream decoder matched when its fill and glyph loops reused one signed
+halfword column counter. Giving the fill loop a separate signed halfword changed six register
+operands. Keeping the glyph assignment and subtraction in two statements preserved the retail
+instruction order. Fusing them into one initialization grew the output by four bytes. The
+equivalent signed and unsigned interval tests both matched with the other choices fixed.
+
 ## Bare-ROM run
 
 A title nobody has worked on: `decompile-init` surveys the ROM and writes a project,
