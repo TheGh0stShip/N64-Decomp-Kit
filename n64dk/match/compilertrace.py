@@ -218,6 +218,7 @@ def parse_regalloc(local_dump: str, global_dump: str = "") -> dict:
                 if row["hard_register"] is not None}
     assigned.update({str(pseudo): hard for pseudo, hard in gcc27dump._global_assignments(global_dump).items()})
     return {"pseudos": explained["pseudos"], "assignments": assigned, "priority_ties": explained["priority_ties"],
+            "global_allocations": explained["global_allocations"],
             "diagnostics": explained["diagnostics"]}
 
 

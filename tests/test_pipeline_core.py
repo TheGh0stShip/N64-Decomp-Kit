@@ -211,6 +211,35 @@ Register 74 used 2 times across 2 insns in block 0; GR_REGS or none.
         self.assertEqual(result["pseudos"][0]["priority"], 10000)
         self.assertEqual(result["priority_ties"]["10000"], [72, 73, 74])
 
+    def test_global_register_constraints_keep_function_identity(self):
+        global_dump = """;; Function decode
+;; 2 regs to allocate: 121 118
+;; 118 conflicts: 72 118 121 2 4 5 29
+;; 118 preferences: 6
+;; 121 conflicts: 72 118 121 2 3 29
+
+;; Register dispositions:
+118 in 6  121 in 4
+
+
+;; Function next
+;; 1 regs to allocate: 121
+;; 121 conflicts: 121 29
+
+;; Register dispositions:
+121 in 2
+"""
+        decode, following = explain_gcc27("", global_dump)["global_allocations"]
+        self.assertEqual((decode["function"], decode["allocation_order"]), ("decode", [121, 118]))
+        self.assertEqual(decode["registers"], [
+            {"number": 118, "hard_register": 6, "conflicting_registers": [72, 121, 2, 4, 5, 29],
+             "preferred_hard_registers": [6]},
+            {"number": 121, "hard_register": 4, "conflicting_registers": [72, 118, 2, 3, 29],
+             "preferred_hard_registers": []},
+        ])
+        self.assertEqual(following["function"], "next")
+        self.assertEqual(following["registers"][0]["hard_register"], 2)
+
 
 class ResearchTests(unittest.TestCase):
     def test_audit_rejects_search_only_primary_claims(self):

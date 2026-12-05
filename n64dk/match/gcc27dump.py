@@ -16,6 +16,12 @@ LOCAL = re.compile(
 LOCAL_ASSIGN = re.compile(r"^;; Register (?P<pseudo>\d+) in (?P<hard>\d+)\.$", re.MULTILINE)
 GLOBAL_SECTION = re.compile(r"^;; Register dispositions:\s*$", re.MULTILINE)
 GLOBAL_ASSIGN = re.compile(r"(?P<pseudo>\d+) in (?P<hard>\d+)")
+FUNCTION = re.compile(r"^;; Function (?P<name>[^\n]+)$", re.MULTILINE)
+GLOBAL_ORDER = re.compile(r"^;; \d+ regs? to allocate:[ \t]*([0-9 \t]*)$", re.MULTILINE)
+GLOBAL_CONSTRAINT = re.compile(
+    r"^;; (?P<pseudo>\d+) (?P<kind>conflicts|preferences):[ \t]*(?P<registers>[0-9 \t]*)$",
+    re.MULTILINE,
+)
 
 
 @dataclass(frozen=True)
@@ -53,6 +59,35 @@ def _global_assignments(text: str) -> dict[int, int]:
             for m in GLOBAL_ASSIGN.finditer(tail)}
 
 
+def _global_allocations(text: str) -> list[dict]:
+    functions = list(FUNCTION.finditer(text))
+    blocks = [(match.group("name"), text[match.end():end])
+              for match, end in zip(functions, [m.start() for m in functions[1:]] + [len(text)])]
+    result = []
+    for name, block in blocks or [(None, text)]:
+        constraints: dict[int, dict[str, list[int]]] = {}
+        order = GLOBAL_ORDER.search(block)
+        allocation_order = list(map(int, order.group(1).split())) if order else []
+        for match in GLOBAL_CONSTRAINT.finditer(block):
+            pseudo = int(match.group("pseudo"))
+            registers = map(int, match.group("registers").split())
+            constraints.setdefault(pseudo, {})[match.group("kind")] = [r for r in registers if r != pseudo]
+        if not (allocation_order or constraints):
+            continue
+        assignments = _global_assignments(block)
+        result.append({
+            "function": name,
+            "allocation_order": allocation_order,
+            "registers": [
+                {"number": pseudo, "hard_register": assignments.get(pseudo),
+                 "conflicting_registers": constraints.get(pseudo, {}).get("conflicts", []),
+                 "preferred_hard_registers": constraints.get(pseudo, {}).get("preferences", [])}
+                for pseudo in sorted(set(allocation_order) | constraints.keys())
+            ],
+        })
+    return result
+
+
 def parse(local_dump: str, global_dump: str = "") -> list[Pseudo]:
     assignments = {int(m.group("pseudo")): int(m.group("hard"))
                    for m in LOCAL_ASSIGN.finditer(local_dump)}
@@ -74,6 +109,7 @@ def explain(local_dump: str, global_dump: str = "") -> dict:
         ties.setdefault(item.priority, []).append(item.number)
     return {
         "pseudos": [item.as_dict() for item in by_priority],
+        "global_allocations": _global_allocations(global_dump),
         "priority_ties": {str(priority): numbers for priority, numbers in ties.items()
                           if len(numbers) > 1},
         "diagnostics": [

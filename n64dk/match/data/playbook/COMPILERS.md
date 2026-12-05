@@ -38,8 +38,19 @@ those). Try both lanes for every function; a unit already covered by an assembly
   of that copy relative to the first call decides whether reorg puts it in the delay slot.
 - Pointer walks vs indexing: a strength-reduced induction pointer comes from `a[i]` indexing; `p++` keeps a
   different base. 2D indexing `D[i][j]` vs a pointer walk decides whether constants are hoisted.
-- `-fno-expensive-optimizations` shows as a redundant `andi` after `lbu/lhu` and odd scheduling; some projects
-  build whole files with it. `-O0` code has `$fp` frames and every local on the stack.
+- A mask after an unsigned byte or halfword load can come from ordinary type
+  conversions at `-O2`. In Madden 64's packed-record reader, making the
+  back-reference count a word and explicitly converting the token to `u8`
+  reproduced the mask. Giving the independent table offset its own local
+  recovered the original temporary register. Compare `.lreg` and the
+  per-function conflicts in `gcc27-regalloc --global-dump` before changing
+  optimization flags.
+- Build identified upstream libraries with their original headers and macros
+  before reducing a routine to a standalone source. IJG 6a's colormap
+  initializer needed the trace macros' comma expression and statement block
+  to reproduce the stores and call scheduling.
+- `-fno-expensive-optimizations` can also retain masks and change scheduling.
+  `-O0` commonly uses `$fp` frames and places locals on the stack.
 - Fixed-point multiply `mult; mfhi $t6; mflo $t7; sll 16; srl 16; or` in FIXED registers is an inline-assembly
   macro in the original (assisted class). In other registers it is plain C:
   `union { s64 v; struct { u32 hi, lo; } w; } p; p.v = (s64)a * b; r = (p.w.hi << 16) | (p.w.lo >> 16);`
