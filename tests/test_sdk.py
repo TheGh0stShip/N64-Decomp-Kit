@@ -67,6 +67,19 @@ class SignatureTests(unittest.TestCase):
         sig, = signatures_from_elf(legacy)
         self.assertEqual((sig.name, sig.size), ("legacy_entry", 16))
 
+    def test_omitting_local_signatures_still_bounds_public_functions(self):
+        public = [0x03E00008, 0x00000000]
+        private = [0x03E00008, 0x24020001]
+        text = struct.pack(">4I", *(public + private))
+        elf = Elf(write_elf([(".text", text, 6, 16, 0)],
+                            [("legacy_entry", 0, 0, ".text", 1, 0),
+                             ("private_helper", 8, 8, ".text", 0, 2)]))
+        exported, helper = signatures_from_elf(elf)
+        self.assertEqual((exported.name, exported.size, exported.exact),
+                         ("legacy_entry", 8, digest(public, 8)))
+        self.assertEqual((helper.name, helper.local), ("private_helper", True))
+        self.assertEqual(signatures_from_elf(elf, include_local=False), [exported])
+
 
 class MatcherTests(unittest.TestCase):
     def setUp(self):

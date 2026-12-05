@@ -113,7 +113,7 @@ def _has_delay_slot(w: int) -> bool:
 
 
 def signatures_from_elf(elf: Elf, obj: str = "", include_local: bool = True) -> list[Signature]:
-    """One signature per function symbol in ``.text`` (sizes from the next symbol when unset)."""
+    """Extract signatures without changing function bounds when local results are omitted."""
     text = elf.section(".text")
     if text is None or not text.data:
         return []
@@ -131,8 +131,6 @@ def signatures_from_elf(elf: Elf, obj: str = "", include_local: bool = True) -> 
                 sizes[s.value] = s.size
         if not (is_func or is_global):
             continue
-        if not is_global and not include_local:
-            continue
         if s.value not in starts or (is_global and starts[s.value][1]):
             starts[s.value] = (s.name, not is_global)
     if not starts:
@@ -146,6 +144,9 @@ def signatures_from_elf(elf: Elf, obj: str = "", include_local: bool = True) -> 
     ordered = sorted(starts)
     out = []
     for i, start in enumerate(ordered):
+        name, local = starts[start]
+        if local and not include_local:
+            continue
         end = ordered[i + 1] if i + 1 < len(ordered) else len(words_all) * 4
         size = sizes.get(start, 0)
         if size and start + size <= end:
@@ -169,7 +170,6 @@ def signatures_from_elf(elf: Elf, obj: str = "", include_local: bool = True) -> 
         keep = dict(masks)
         rmasked = [w & keep.get(j, 0xFFFFFFFF) for j, w in enumerate(words)]
         cmasked = [w & keep.get(j, 0xFFFFFFFF) & canon_keep(w) for j, w in enumerate(words)]
-        name, local = starts[start]
         out.append(Signature(
             name=name, size=len(words) * 4, exact=digest(rmasked, len(words) * 4),
             canon=digest(cmasked, len(words) * 4), key=digest(cmasked[:KEY_WORDS]),
