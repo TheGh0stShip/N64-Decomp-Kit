@@ -47,6 +47,7 @@ class Report:
     target_size: int = 0
     register_swap: dict[str, str] | None = None
     delay_slot_change: dict[str, int | str] | None = None
+    branch_target_shifts: list[dict[str, int]] = field(default_factory=list)
 
     @property
     def counts(self) -> Counter:
@@ -66,6 +67,8 @@ class Report:
         parts = [f"{k} {v}" for k, v in sorted(self.counts.items())]
         if self.register_swap:
             parts.append("swap " + ",".join(f"{a}<->{b}" for a, b in sorted(self.register_swap.items())))
+        if self.branch_target_shifts:
+            parts.append(f"aligned branch destinations {len(self.branch_target_shifts)}")
         return "; ".join(parts) + f" (score {self.score})"
 
     def as_dict(self, limit: int = 64) -> dict:
@@ -74,6 +77,8 @@ class Report:
                 "entries": [vars(e) for e in self.entries[:limit]]}
         if self.delay_slot_change is not None:
             data["delay_slot_change"] = self.delay_slot_change
+        if self.branch_target_shifts:
+            data["branch_target_shifts"] = self.branch_target_shifts[:limit]
         return data
 
     def lines(self, limit: int = 40) -> list[str]:
@@ -138,12 +143,38 @@ def _delay_slot_change(compiled, target, left, right) -> dict[str, int | str] | 
     return None
 
 
+def _direct_target_offset(code: bytes, offset: int, vram: int) -> int:
+    word, = struct.unpack_from(">I", code, offset)
+    ins = rabbitizer.Instruction(word, vram + offset)
+    address = ins.getInstrIndexAsVram() if ins.isJumpWithAddress() else ins.getBranchVramGeneric()
+    return address - vram
+
+
+def _branch_target_shifts(compiled: bytes, target: bytes, vram: int, entries: list[Entry],
+                          opcodes: list[tuple[str, int, int, int, int]]) -> list[dict[str, int]]:
+    """Identify changed addresses that still land on the same aligned instruction word."""
+    branches = [e for e in entries if e.kind == "branch" and e.offset is not None and e.target_offset is not None]
+    if not branches:
+        return []
+    aligned = {4 * (i1 + k): 4 * (j1 + k) for tag, i1, i2, j1, _ in opcodes
+               if tag == "equal" for k in range(i2 - i1)}
+    shifts = []
+    for entry in branches:
+        left = _direct_target_offset(compiled, entry.offset, vram)
+        right = _direct_target_offset(target, entry.target_offset, vram)
+        if left != right and aligned.get(left) == right and compiled[left:left + 4] == target[right:right + 4]:
+            shifts.append({"compiled_offset": entry.offset, "retail_offset": entry.target_offset,
+                           "compiled_destination": left, "retail_destination": right})
+    return shifts
+
+
 def diff(compiled: bytes, target: bytes, vram: int) -> Report:
     a, b = _decode(compiled, vram), _decode(target, vram)
     rep = Report(compiled_size=len(compiled), target_size=len(target))
     sm = difflib.SequenceMatcher(None, [x[0] for x in a], [x[0] for x in b], autojunk=False)
     mapping: dict[str, Counter] = {}
-    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+    opcodes = sm.get_opcodes()
+    for tag, i1, i2, j1, j2 in opcodes:
         if tag == "equal":
             for k in range(i2 - i1):
                 x, y = a[i1 + k], b[j1 + k]
@@ -179,6 +210,7 @@ def diff(compiled: bytes, target: bytes, vram: int) -> Report:
         consistent = all(len(c) == 1 for c in mapping.values()) and len(set(flat.values())) == len(flat)
         if consistent:
             rep.register_swap = flat
+    rep.branch_target_shifts = _branch_target_shifts(compiled, target, vram, rep.entries, opcodes)
     if 1 < len(rep.entries) <= 4:
         rep.delay_slot_change = _delay_slot_change(compiled, target, a, b)
     return rep

@@ -10,6 +10,26 @@ def entry(kind, compiled, retail, off=0):
 
 
 class HintsTest(unittest.TestCase):
+    def test_aligned_branch_destinations_still_count_as_byte_differences(self):
+        base = 0x80000400
+        body = (0, 0x24020001, 0x03E00008, 0)
+        longer = (*body[:2], 0x00021080, *body[2:])
+        transfers = ((0x11000002, 0x11000003), (0x08000103, 0x08000104))
+        for shorter_jump, longer_jump in transfers:
+            with self.subTest(transfer=hex(shorter_jump)):
+                compiled = struct.pack(">5I", shorter_jump, *body)
+                retail = struct.pack(">6I", longer_jump, *longer)
+                report = diff(compiled, retail, base)
+                self.assertEqual(report.as_dict()["branch_target_shifts"], [{
+                    "compiled_offset": 0, "retail_offset": 0,
+                    "compiled_destination": 12, "retail_destination": 16,
+                }])
+                self.assertEqual(report.counts["branch"], 1)
+                self.assertGreater(report.score, 0)
+        different = struct.pack(">6I", 0x11000004, *longer)
+        compiled = struct.pack(">5I", 0x11000002, *body)
+        self.assertNotIn("branch_target_shifts", diff(compiled, different, base).as_dict())
+
     def test_delay_slot_placement_uses_physical_instruction_words(self):
         def packed(*words):
             return struct.pack(f">{len(words)}I", *words)
