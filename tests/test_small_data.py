@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from n64dk.elf import R_MIPS_GPREL16, R_MIPS_LITERAL, Elf
+from n64dk.elf import R_MIPS_26, R_MIPS_GPREL16, R_MIPS_HI16, R_MIPS_LITERAL, R_MIPS_LO16, Elf
 
 LUI, ADDIU, LW, SW, LWC1, JR_RA, NOP = 15, 9, 35, 43, 49, 0x03E00008, 0
 
@@ -103,6 +103,48 @@ class RelocateTest(unittest.TestCase):
                                           SymbolMap({}, infer_names=False))
         self.assertNotIn(".sbss", bases)
         self.assertNotIn("small_ext", found)
+
+    def test_jump_observation_uses_the_delay_slot_region_and_signed_addend(self):
+        from n64dk.match import compare as cmp
+        from n64dk.match.relink import write_elf
+
+        code = bytes.fromhex("000000000fffffff")
+        elf = Elf(write_elf([(".text", code, 6, 4, 0)],
+                            [("entry", 0, 0, None, 1, 2)], {".text": [(4, R_MIPS_26, "entry")]}))
+        vram = 0x8FFFFFF8
+        entry = 0x90000104
+        linked = elf.relocate(".text", {".text": vram}, {"entry": entry})
+        observations = []
+        _, found = cmp.infer_from_rom(elf, linked, vram, {".text": vram}, {}, observations=observations)
+        self.assertEqual(found, {"entry": entry})
+        self.assertEqual(observations, [
+            cmp.BindingObservation("symbol", "entry", entry, ((4, R_MIPS_26),)),
+        ])
+        wrong_opcode = linked[:4] + bytes((linked[4] ^ 4,)) + linked[5:]
+        observations.clear()
+        _, found = cmp.infer_from_rom(elf, wrong_opcode, vram, {}, {}, observations=observations)
+        self.assertEqual((found, observations), ({}, []))
+
+    def test_address_observations_retain_the_pair_and_reject_a_register_mismatch(self):
+        from n64dk.match import compare as cmp
+        from n64dk.match.relink import write_elf
+
+        code = struct.pack(">2I", i_type(LUI, 0, 2, 0), i_type(LW, 2, 3, 4))
+        elf = Elf(write_elf([(".text", code, 6, 4, 0)], [("state", 0, 0, None, 1, 1)],
+                            {".text": [(0, R_MIPS_HI16, "state"), (4, R_MIPS_LO16, "state")]}))
+        vram = 0x80000400
+        address = 0x80088000
+        linked = elf.relocate(".text", {".text": vram}, {"state": address})
+        observations = []
+        _, found = cmp.infer_from_rom(elf, linked, vram, {}, {}, observations=observations)
+        self.assertEqual(found, {"state": address})
+        self.assertEqual(observations, [
+            cmp.BindingObservation("symbol", "state", address, ((0, R_MIPS_HI16), (4, R_MIPS_LO16))),
+        ])
+        wrong_register = linked[:5] + bytes((linked[5] ^ 1,)) + linked[6:]
+        observations.clear()
+        _, found = cmp.infer_from_rom(elf, wrong_register, vram, {}, {}, observations=observations)
+        self.assertEqual((found, observations), ({}, []))
 
     def test_masks_keep_opcode_and_registers(self):
         from n64dk.match import compare as cmp

@@ -70,6 +70,8 @@ def relocations(elf: Elf, section: str) -> list[Relocation]:
                 addend = (word & 0xFFFF) - (0x10000 if word & 0x8000 else 0)
             elif rtype == R_MIPS_26:
                 addend = (word & 0x3FFFFFF) << 2
+                if sym.bind != 0 and sym.type != 3 and addend & 0x08000000:
+                    addend -= 0x10000000
             elif rtype == R_MIPS_32:
                 addend = word
             else:
@@ -79,15 +81,38 @@ def relocations(elf: Elf, section: str) -> list[Relocation]:
     return out
 
 
+@dataclass(frozen=True)
+class BindingObservation:
+    kind: str
+    target: str
+    value: int
+    sites: tuple[tuple[int, int], ...]
+
+
 def infer_from_rom(elf: Elf, target: bytes, vram: int, bases: dict[str, int],
-                   symbols: SymbolMap, externals: bool = True) -> tuple[dict[str, int], dict[str, int]]:
+                   symbols: SymbolMap, externals: bool = True, *,
+                   observations: list[BindingObservation] | None = None) -> tuple[dict[str, int], dict[str, int]]:
     """Vote section bases and unresolved external addresses from the retail code ``target``.
 
     HI16/LO16 pairs are read straight from the retail words at the relocated offsets (this
     also covers indexed accesses such as jump-table loads that a register tracker loses);
-    lone LO16s fall back to decoded references and R_MIPS_26 to the retail jump target."""
-    def rom_word(off: int) -> int | None:
-        return struct.unpack_from(">I", target, off)[0] if 0 <= off <= len(target) - 4 else None
+    lone LO16s fall back to decoded references and R_MIPS_26 to the retail jump target.
+    When collecting observations, only words with matching opcode and register
+    fields contribute votes. Every vote retains its section-relative sites.
+    """
+    source = find_section(elf, ".text")
+
+    def rom_word(off: int, mask: int = 0xFFFF0000) -> int | None:
+        if not 0 <= off <= len(target) - 4:
+            return None
+        word, = struct.unpack_from(">I", target, off)
+        if observations is not None:
+            if source is None or off + 4 > source.size:
+                return None
+            original, = struct.unpack_from(">I", source.data, off)
+            if (original ^ word) & mask:
+                return None
+        return word
 
     refs = {r.site: r for r in mips.scan_refs(target, vram) if r.kind not in ("call", "jump")}
     sec_votes: dict[str, Counter] = {}
@@ -102,12 +127,23 @@ def infer_from_rom(elf: Elf, target: bytes, vram: int, bases: dict[str, int],
             return "symbol"
         return None
 
-    def vote(rel: Relocation, address: int, addend: int) -> None:
+    def vote(rel: Relocation, address: int, addend: int, hi: Relocation | None = None) -> None:
         kind = wanted(rel)
         if kind == "section":
-            sec_votes.setdefault(rel.section, Counter())[(address - rel.value - addend) & 0xFFFFFFFF] += 1
+            name = rel.section
+            value = (address - rel.value - addend) & 0xFFFFFFFF
+            sec_votes.setdefault(name, Counter())[value] += 1
         elif kind == "symbol":
-            sym_votes.setdefault(rel.symbol, Counter())[(address - addend) & 0xFFFFFFFF] += 1
+            name = rel.symbol
+            value = (address - addend) & 0xFFFFFFFF
+            sym_votes.setdefault(name, Counter())[value] += 1
+        else:
+            return
+        if observations is not None:
+            sites = ((rel.offset, rel.type),)
+            if hi is not None:
+                sites = ((hi.offset, hi.type), *sites)
+            observations.append(BindingObservation(kind, name, value, sites))
 
     # ``symbols`` may be a plain dict (the donor stage passes ``{}``); dict.get never infers a name
     gp = dict.get(symbols, GP_SYMBOL) if isinstance(symbols, dict) else None
@@ -134,13 +170,14 @@ def infer_from_rom(elf: Elf, target: bytes, vram: int, bases: dict[str, int],
             for hi in his:
                 hi_word = rom_word(hi.offset)
                 if hi_word is not None and hi_word >> 26 == 0x0F:  # lui
-                    vote(rel, ((hi_word & 0xFFFF) << 16) + lo, (hi.addend << 16) + rel.addend)
+                    vote(rel, ((hi_word & 0xFFFF) << 16) + lo, (hi.addend << 16) + rel.addend, hi)
             if not his and vram + rel.offset in refs:
                 vote(rel, refs[vram + rel.offset].address, rel.addend)
         elif rel.type == R_MIPS_26 and wanted(rel) == "symbol":
-            word = rom_word(rel.offset)
-            if word is not None:
-                vote(rel, ((word & 0x3FFFFFF) << 2) | (vram & 0xF0000000), rel.addend)
+            word = rom_word(rel.offset, 0xFC000000)
+            if word is not None and (observations is None or word >> 26 in (2, 3)):
+                region = (vram + rel.offset + 4) & 0xF0000000
+                vote(rel, ((word & 0x3FFFFFF) << 2) | region, rel.addend)
     new_bases = {s: c.most_common(1)[0][0] for s, c in sec_votes.items()}
     new_syms = {s: c.most_common(1)[0][0] for s, c in sym_votes.items()}
     return new_bases, new_syms

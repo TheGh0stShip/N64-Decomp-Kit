@@ -49,6 +49,16 @@ those). Try both lanes for every function; a unit already covered by an assembly
   before reducing a routine to a standalone source. IJG 6a's colormap
   initializer needed the trace macros' comma expression and statement block
   to reproduce the stores and call scheduling.
+- Inspect the late jump pass when a simple guard chooses a different
+  temporary register. In Madden 64's Overlay 1 state reset, the switch
+  distinguished the active state from idle and other states through register
+  allocation. The late jump pass then merged the two clearing paths and
+  removed the active-state comparison, retaining the original register.
+- If common-subexpression elimination removes a field readback, check the
+  declaration of the base object and test the CSE follow-jumps and skip-blocks
+  options independently. The Overlay 5 resource initializer matched with a
+  one-slot pointer array and both options disabled. A volatile qualifier is
+  justified by the object's semantics and needs separate evidence.
 - `-fno-expensive-optimizations` can also retain masks and change scheduling.
   `-O0` commonly uses `$fp` frames and places locals on the stack.
 - Fixed-point multiply `mult; mfhi $t6; mflo $t7; sll 16; srl 16; or` in FIXED registers is an inline-assembly
