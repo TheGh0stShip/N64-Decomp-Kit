@@ -159,6 +159,28 @@ class GapTests(unittest.TestCase):
         self.assertEqual(ll.infer_gap(0x60, 0x90, data=bytes(0x30))["kind"], "zero-fill")
         self.assertEqual(ll.infer_gap(0x40, 0x3C)["kind"], "overlap")
 
+    def test_native_alignment_conflict_does_not_make_padding(self):
+        graph = ll.LinkGraph()
+        graph.add_segment("main", TEXT)
+        graph.add_unit("cpu", "main")
+        graph.add_piece("cpu", ".text", TEXT, 4)
+        graph.add_unit("ucode", "main")
+        graph.add_piece("ucode", ".text", TEXT + 8, 16, align=16)
+        graph.derive(lambda _segment, _start, size: bytes(size))
+
+        self.assertFalse(graph.alignments)
+        self.assertEqual(len(graph.holes), 1)
+        hole = graph.holes[0]
+        self.assertEqual(hole["kind"], "zero-fill")
+        self.assertEqual(hole["native_alignment_conflict"], {
+            "alignment": 16,
+            "predicted_start": ll.hx(TEXT + 16),
+            "observed_start": ll.hx(TEXT + 8),
+            "alternative_output_alignments": [8],
+        })
+        self.assertNotIn("native_alignment_conflict", ll.infer_gap(TEXT + 4, TEXT + 8, 16, data=b"code"))
+        self.assertFalse(any(edge.kind == "adjacent" for edge in graph.constraints))
+
     def test_nonzero_word_after_return_is_an_alignment_candidate(self):
         graph = ll.LinkGraph()
         graph.add_segment("main", TEXT)

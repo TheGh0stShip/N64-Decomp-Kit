@@ -349,6 +349,8 @@ class LinkGraph:
             else:
                 hole = {"segment": segment, "section": section, "start": hx(p.end), "size": gap["gap"],
                         "kind": gap["kind"], "after": p.unit, "before": q.unit}
+                if "native_alignment_conflict" in gap:
+                    hole["native_alignment_conflict"] = gap["native_alignment_conflict"]
                 if gap["kind"] == "content" and section == ".text" and gap["gap"] == 4 and p.size >= 8:
                     possible = infer_gap(p.end, q.start, q.align, max_align)["alignments"]
                     tail = read(segment, p.end - 8, 8) if possible else None
@@ -371,8 +373,11 @@ class LinkGraph:
             data = read(segment, lo, first.start - lo) if read is not None else None
             gap = infer_gap(lo, first.start, first.align, max_align, data)
             if gap["kind"] not in ("abutting", "padding"):
-                self.holes.append({"segment": segment, "section": section, "start": hx(lo), "size": gap["gap"],
-                                   "kind": gap["kind"], "after": None, "before": first.unit})
+                hole = {"segment": segment, "section": section, "start": hx(lo), "size": gap["gap"],
+                        "kind": gap["kind"], "after": None, "before": first.unit}
+                if "native_alignment_conflict" in gap:
+                    hole["native_alignment_conflict"] = gap["native_alignment_conflict"]
+                self.holes.append(hole)
         if last.end < hi:
             data = read(segment, last.end, hi - last.end) if read is not None else None
             zero = None if data is None else not any(data)
@@ -401,19 +406,30 @@ def infer_gap(end: int, start: int, align: int | None = None, max_align: int = 1
     ``padding``: the bytes reach the next power-of-two boundary (``alignments``: every alignment up
     to ``max_align``, or the known ``align``, that explains them; ``alignment_min`` the smallest);
     ``zero-fill``: zero bytes no alignment explains; ``content``: non-zero bytes; ``unexplained``:
-    bytes unknown and no alignment explains them; ``overlap``: the next starts before this ends."""
+    bytes unknown and no alignment explains them; ``overlap``: the next starts before this ends.
+    A zero-filled gap with a conflicting native alignment records the predicted start and
+    any alternative output alignments as diagnostics. The gap remains unowned."""
     gap = start - end
     if gap < 0:
         return {"kind": "overlap", "gap": gap, "alignments": [], "alignment_min": None, "zero": None}
     if gap == 0:
         return {"kind": "abutting", "gap": 0, "alignments": [], "alignment_min": None, "zero": None}
-    candidates = [align] if align else [1 << k for k in range(max_align.bit_length()) if (1 << k) <= max_align]
+    powers = [1 << k for k in range(max_align.bit_length()) if (1 << k) <= max_align]
+    candidates = [align] if align else powers
     fitting = [a for a in candidates if start % a == 0 and align_up(end, a) == start]
     zero = None if data is None else not any(data)
     if fitting and zero is not False:
         return {"kind": "padding", "gap": gap, "alignments": fitting, "alignment_min": min(fitting), "zero": zero}
     kind = "content" if zero is False else "zero-fill" if zero else "unexplained"
-    return {"kind": kind, "gap": gap, "alignments": [], "alignment_min": None, "zero": zero}
+    result = {"kind": kind, "gap": gap, "alignments": [], "alignment_min": None, "zero": zero}
+    if kind == "zero-fill" and align and not fitting:
+        result["native_alignment_conflict"] = {
+            "alignment": align,
+            "predicted_start": hx(align_up(end, align)),
+            "observed_start": hx(start),
+            "alternative_output_alignments": [a for a in powers if align_up(end, a) == start],
+        }
+    return result
 
 
 # ---------------------------------------------------------------------------------------------
