@@ -84,9 +84,9 @@ range, or the function falls into its neighbour).
 ## assisted
 Classes that verify only with help and are never credited as plain C.
 - Inline-assembly macros (e.g. a fixed-point multiply in fixed registers) produce EXACT-ASSISTED results.
-  The instruction sequence alone leaves source provenance open. GCC 2.7.2 can generate the same fixed
-  multiply operands from local register declarations. Compare ordinary C across available lanes and
-  check residual placement instructions, including padding after `mflo`.
+  The instruction sequence alone leaves source provenance open. GCC 2.7.2 can select
+  `$t6` and `$t7` through ordinary register allocation when other values stay live.
+  Compare ordinary C across available lanes and check placement after `mflo` separately.
 - Hand-written assembly (cache, COP0, exception code) stays assembly with its provenance; do not imitate it in C.
 
 ## other

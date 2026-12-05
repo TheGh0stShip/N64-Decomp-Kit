@@ -64,9 +64,11 @@ those). Try both lanes for every function; a unit already covered by an assembly
 - A signed 32-by-32 multiply followed by a 16-bit rescale can come from a
   split 64-bit product in C:
   `union { s64 v; struct { u32 hi, lo; } w; } p; p.v = (s64)a * b; r = (p.w.hi << 16) | (p.w.lo >> 16);`
-  Compare operand allocation and delay slots independently. GCC 2.7.2 can
-  select `$t6` and `$t7` through GNU local register declarations. The callers,
-  reused source, and compiler output establish the original source form.
+  Compare operand allocation and delay slots independently. GCC 2.7.2 selected
+  `$t6` and `$t7` in an ordinary C control with ten other intermediate values
+  live across a multiply. Both assembler lanes emitted two independent stores
+  after `mflo`. Look for real overlapping lifetimes in the function and verify
+  instruction placement separately from register choice.
 
 ## ido
 
