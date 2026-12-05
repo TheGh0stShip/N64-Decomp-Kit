@@ -101,6 +101,8 @@ class Elf:
         ``symbols`` maps external symbol names to addresses.  HI16/LO16 pairs follow the
         MIPS ABI: in relocation-table order, a HI16 takes its addend from the next LO16
         *of the same symbol* (scheduled IDO code interleaves HI16s of different symbols).
+        An ``R_MIPS_26`` target must be word-aligned and, for a placed section, in the
+        256 MiB region of the jump's delay slot (PC + 4).
         ``R_MIPS_GPREL16`` and ``R_MIPS_LITERAL`` (small data, ``-G``) resolve against the program's
         ``_gp``, which must be in ``symbols`` (an independently established, declared value): the
         field becomes ``A + S + GP0 - GP`` for a local symbol and ``A + S - GP`` for an external
@@ -130,8 +132,18 @@ class Elf:
                 value = (word + s if addend is None else s + addend) & 0xFFFFFFFF
                 struct.pack_into(">I", buf, off, value)
             elif rtype == R_MIPS_26:
-                target = ((word & 0x3FFFFFF) << 2) if addend is None else addend
-                value = (word & 0xFC000000) | (((s + target) >> 2) & 0x3FFFFFF)
+                held = (word & 0x3FFFFFF) << 2 if addend is None else addend
+                symbol = self.symbols[sidx]
+                if addend is None and symbol.bind != 0 and symbol.type != 3 and held & 0x08000000:
+                    held -= 0x10000000
+                target = (s + held) & 0xFFFFFFFF
+                if target & 3:
+                    raise ValueError(f"R_MIPS_26 target 0x{target:08X} is not word-aligned at 0x{off:X} in {name}")
+                if name in bases:
+                    place = bases[name] + off
+                    if (target ^ (place + 4)) & 0xF0000000:
+                        raise ValueError(f"R_MIPS_26 target 0x{target:08X} is outside the jump region at 0x{place:08X}")
+                value = (word & 0xFC000000) | ((target >> 2) & 0x3FFFFFF)
                 struct.pack_into(">I", buf, off, value)
             elif rtype == R_MIPS_HI16:
                 pending_hi.setdefault(sidx, []).append(off)

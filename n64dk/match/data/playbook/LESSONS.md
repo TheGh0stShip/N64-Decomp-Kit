@@ -48,7 +48,8 @@
   as the text. A separately owned typed data object can share string definitions with the routine's
   local array initializers and provide those bytes to a source-only link.
 - Give compiler-generated switch tables their own link placements and digests while retaining the
-  same C owner. Rebuild both its code and data so the linker can check the table's actual targets.
+  same C owner. Rebuild both its code and data and check each physical table slot in order. Several
+  slots can share a target, and comparing the set of targets alone loses the case mapping.
 - To test a fixed compression recipe, pack from isolated payload fixtures with the reference image
   absent. Mutate a literal with no dependent copies and check the predicted hash. A shared literal
   requires changing its dependent bytes as well, otherwise a copy comparison should fail.
@@ -98,9 +99,14 @@
 - Replay published manifests with a clean checkout of the Kit revision used by the project. When a
   cross-image function name already spells its verified linked address, `--symbol=NAME:ADDR` supplies
   the binding without a path-specific compiler or parser option.
+- For a direct MIPS jump, check that the complete target is word-aligned and in the same 256 MiB
+  region as its delay slot. A different-region symbol can produce the same truncated instruction bits.
 - Check the word after the final return delay slot before changing function boundaries. When a direct
   call lands after the old catalogue start, the new prologue and the previous return can identify
   intervening padding or data.
 - Recover archived near matches by checking whether their first difference comes from the assembler.
   The generic ASN64 recipe can expand `li.d` into two word loads. Record the text and literal pool
   proofs together.
+- To isolate an assembler difference, freeze one raw compiler `.s`, run both assembly recipes, and
+  compare the instructions and relocations separately. Indexed global loads can use different scratch
+  registers while keeping the same relocation sites and resolved addresses.

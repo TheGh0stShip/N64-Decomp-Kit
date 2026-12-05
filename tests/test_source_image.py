@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from n64dk.elf import R_MIPS_32
+from n64dk.elf import Elf, R_MIPS_26, R_MIPS_32
 from n64dk.match.manifest import Unit
 from n64dk.match.pipeline import BuildSpec
 from n64dk.match.relink import write_elf
@@ -82,6 +82,25 @@ class SourceImageTests(unittest.TestCase):
         with self.assertRaisesRegex(SourceLinkError, "ambiguous symbol shared.*0x80000404, 0x80000408"):
             self.run_link(list(reversed(spans)), objects, 12)
         self.assertEqual(self.run_link(spans, objects, 12, {"shared": second}), pointer + body + body)
+
+    def test_direct_jump_rejects_addresses_with_the_same_encoded_bits(self):
+        want = bytes.fromhex("0c000110")
+        caller = self.span("caller", self.base, want)
+        obj = write_elf([(".text", bytes.fromhex("0c000000"), 6, 4, 0)],
+                        [("entry", 0, 0, None, 1, 2)], {".text": [(0, R_MIPS_26, "entry")]})
+        self.assertEqual(self.run_link([caller], {"caller": obj}, 4, {"entry": 0x80000440}), want)
+        with self.assertRaisesRegex(SourceLinkError, "R_MIPS_26.*outside the jump region"):
+            self.run_link([caller], {"caller": obj}, 4, {"entry": 0x90000440})
+        with self.assertRaisesRegex(SourceLinkError, "R_MIPS_26.*not word-aligned"):
+            self.run_link([caller], {"caller": obj}, 4, {"entry": 0x80000442})
+        elf = Elf(obj)
+        self.assertEqual(elf.relocate(".text", {".text": 0x8FFFFFFC}, {"entry": 0x90000440}), want)
+
+    def test_direct_jump_decodes_a_signed_external_rel_addend(self):
+        elf = Elf(write_elf([(".text", bytes.fromhex("0fffffff"), 6, 4, 0)],
+                            [("entry", 0, 0, None, 1, 2)], {".text": [(0, R_MIPS_26, "entry")]}))
+        self.assertEqual(elf.relocate(".text", {".text": self.base}, {"entry": 0x80000444}),
+                         bytes.fromhex("0c000110"))
 
     def test_reports_missing_bindings_across_sections_and_units(self):
         spans = [self.span("a", self.base, bytes(8), **{".rodata": self.base - 4}),
