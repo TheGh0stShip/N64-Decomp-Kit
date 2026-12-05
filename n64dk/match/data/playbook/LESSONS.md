@@ -24,7 +24,8 @@
 - Check the compiler's assembly before changing C for an indexed-symbol load. The same instruction
   can expand through the destination register in one assembler lane and through `$at` in another.
 - When a pointer parameter stays live during local aggregate initialization, put the typed alias
-  assignment after the initializers and check the first call's delay slot. For multidimensional
+  assignment after the initializers and check the first call's delay slot. If the first use follows
+  a call, try assigning the alias there to match how the parameter stays live across the call. For multidimensional
   arrays, try a correctly typed pointer to the row and keep indices live across the edits that share them.
 - Compare the tails of neighboring switch cases or branches. Writing each real branch's stores in its
   own scope can let GCC merge identical tails. A local holding a branch's calculated flag value can
