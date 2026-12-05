@@ -6,6 +6,7 @@ Pipelines
     kmc+as       KMC GCC -S -> KMC GNU as (assembler reordering left on)
     kmc+asn64    KMC GCC -S -> ASN64-compatible converter -> modern GNU as --no-pad-sections
     kmc+sn-asn64 KMC GCC -S -> authentic SN ASN64 2.81 -> psyq-obj-parser (via wibo)
+    kmc+sn-asn64-256 KMC GCC -S -> authentic SN ASN64 2.56 -> psyq-obj-parser (via wibo)
     kmc+atload   KMC GCC -S -> integer symbol loads expanded through $at -> KMC GNU as (an assembler
                  variant seen in retail code that no installed assembler reproduces)
     kmc+atmacro  kmc+atload, and comparisons that only feed a branch rewritten as branch macros (which
@@ -20,7 +21,7 @@ Pipelines
     sn           host cpp -> SN cc1n64 -> asn64.exe -> psyq-obj-parser (via wibo)
 
 Pseudo flags understood in flag lists (manifest conventions):
-    --section-base=SECTION:ADDR  --symbol=NAME:ADDR  --assembler=asn64|sn-asn64|normalizer
+    --section-base=SECTION:ADDR  --symbol=NAME:ADDR  --assembler=asn64|sn-asn64|sn-asn64-256|normalizer
     --section-size=SECTION:SIZE  bytes of a data section the unit owns (object padding beyond it
                                  must be zero and is not compared)
     --foreign-symbol=NAME:ADDR   as --symbol=, for an address-spelled name that belongs to another
@@ -46,7 +47,7 @@ from pathlib import Path
 from . import asn64, custom_pipeline, normalize
 from .toolchain import Config
 
-PIPELINES = ("kmc+hook", "kmc+builtin", "kmc+as", "kmc+asn64", "kmc+sn-asn64", "kmc+atload", "kmc+atmacro", "kmc+asg", "kmc+gas",
+PIPELINES = ("kmc+hook", "kmc+builtin", "kmc+as", "kmc+asn64", "kmc+sn-asn64", "kmc+sn-asn64-256", "kmc+atload", "kmc+atmacro", "kmc+asg", "kmc+gas",
              "ido5.3", "ido7.1", "sn", "as", "gnu-as", "rsp-as")
 TOOLCHAIN_OF = {"ido5.3": "ido53", "ido7.1": "ido71", "sn": "sn"}
 _CACHE_LOCK = threading.RLock()
@@ -189,8 +190,10 @@ class BuildSpec:
     def manifest_flags(self) -> str:
         """Flag column for a BattleTanx-style manifest row."""
         out = []
-        if self.pipeline in ("kmc+asn64", "kmc+sn-asn64"):
-            out.append("--assembler=" + ("sn-asn64" if self.pipeline == "kmc+sn-asn64" else "asn64"))
+        assembler = {"kmc+asn64": "asn64", "kmc+sn-asn64": "sn-asn64",
+                     "kmc+sn-asn64-256": "sn-asn64-256"}.get(self.pipeline)
+        if assembler:
+            out.append("--assembler=" + assembler)
         # ``.text`` is in section_bases only when the row declared it (a nested overlay's linked
         # address); it must survive regeneration, or the regenerated row verifies another program
         out += [f"--section-base={k}:0x{v:08X}" for k, v in self.section_bases.items()]
@@ -223,6 +226,8 @@ def split_flags(flags: list[str], pipeline: str) -> BuildSpec:
                 spec.pipeline = "kmc+asn64"
             elif lane == "sn-asn64":
                 spec.pipeline = "kmc+sn-asn64"
+            elif lane == "sn-asn64-256":
+                spec.pipeline = "kmc+sn-asn64-256"
             elif lane != "normalizer":
                 raise BuildError(f"unsupported assembler lane {lane!r}")
         elif flag.startswith("--normalizer-"):
@@ -258,7 +263,17 @@ def _diagnostic(text: str, head: int = 600, tail: int = 400) -> str:
     return f"{text[:head]}\n[... {len(text) - head - tail} characters ...]\n{text[-tail:]}"
 
 
-def _sn_asn64_source(source: str) -> bytes:
+_REGISTER_NUMBER = {
+    "zero": 0, "at": 1, "v0": 2, "v1": 3, "a0": 4, "a1": 5, "a2": 6, "a3": 7,
+    "t0": 8, "t1": 9, "t2": 10, "t3": 11, "t4": 12, "t5": 13, "t6": 14, "t7": 15,
+    "s0": 16, "s1": 17, "s2": 18, "s3": 19, "s4": 20, "s5": 21, "s6": 22, "s7": 23,
+    "t8": 24, "t9": 25, "k0": 26, "k1": 27, "gp": 28, "sp": 29, "s8": 30, "fp": 30,
+    "ra": 31,
+}
+_REGISTER_ALIAS_RE = re.compile(r"\$(" + "|".join(_REGISTER_NUMBER) + r")\b")
+
+
+def _sn_asn64_source(source: str, *, numeric_registers: bool = False) -> bytes:
     """Adapt KMC's otherwise-compatible GNU assembly to authentic ASN64 input.
 
     ASN64 rejects ELF metadata directives and expects DOS line endings.  The
@@ -271,7 +286,12 @@ def _sn_asn64_source(source: str) -> bytes:
         if re.match(r"^[ \t]*\.(?:version|type|size|ident)(?:[ \t]|$)", line):
             continue
         kept.append(line)
-    return ("\r\n".join(kept) + "\r\n").encode()
+    text = "\r\n".join(kept) + "\r\n"
+    if numeric_registers:
+        # ASN64 2.56 predates the GNU register aliases accepted by later SN assemblers.  KMC's
+        # generated assembly is numeric already, but an original inline macro can retain $t6/$t7.
+        text = _REGISTER_ALIAS_RE.sub(lambda found: f"${_REGISTER_NUMBER[found.group(1)]}", text)
+    return text.encode()
 
 
 def _run(argv, cwd, env=None, stdin=None, retries: int = 0, timeout: float | None = None):
@@ -496,8 +516,8 @@ def _compiler_digest(cfg: Config, pipeline: str) -> str:
     if pipeline == "kmc+asn64":
         gas = cfg.gnu_as()
         if gas and Path(gas[0]).is_file(): digest.update(_file_digest(Path(gas[0])))
-    if pipeline == "kmc+sn-asn64":
-        sn = cfg.toolchain("sn")
+    if pipeline in ("kmc+sn-asn64", "kmc+sn-asn64-256"):
+        sn = cfg.toolchain("sn256" if pipeline.endswith("-256") else "sn")
         if sn:
             for name in ("wibo", "asn64.exe", "psyq-obj-parser"):
                 digest.update(_file_digest(sn / name))
@@ -728,12 +748,14 @@ def build(source: Path, spec: BuildSpec, cfg: Config, workdir: Path,
                                  spec.section_bases)
             _run([gas[0], *asn64.GNU_AS_FLAGS, "-", "-o", obj], unit_dir, env=gas[1], stdin=text)
             return retain()
-        if pipe == "kmc+sn-asn64":
-            sn = cfg.toolchain("sn")
+        if pipe in ("kmc+sn-asn64", "kmc+sn-asn64-256"):
+            old = pipe.endswith("-256")
+            sn = cfg.toolchain("sn256" if old else "sn")
             if sn is None:
-                raise BuildError("SN ASN64 toolchain not found")
+                version = "2.56" if old else "2.81"
+                raise BuildError(f"SN ASN64 {version} toolchain not found")
             adapted, psyq = Path(f"{stem}.sn.s"), Path(f"{stem}.obj")
-            adapted.write_bytes(_sn_asn64_source(raw.read_text(errors="replace")))
+            adapted.write_bytes(_sn_asn64_source(raw.read_text(errors="replace"), numeric_registers=old))
             _run([sn / "wibo", sn / "asn64.exe", "-o", psyq, adapted], unit_dir)
             _run([sn / "psyq-obj-parser", psyq, "-b", "-n", "-o", obj], unit_dir)
             return retain()

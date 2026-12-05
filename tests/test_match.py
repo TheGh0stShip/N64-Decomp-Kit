@@ -1697,12 +1697,25 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(spec.pipeline, "kmc+sn-asn64")
         self.assertEqual(spec.manifest_flags(), "--assembler=sn-asn64 -O2")
 
+    def test_authentic_sn_asn64_256_flag_roundtrip(self):
+        spec = split_flags(["--assembler=sn-asn64-256", "-O2"], "kmc")
+        self.assertEqual(spec.pipeline, "kmc+sn-asn64-256")
+        self.assertEqual(spec.manifest_flags(), "--assembler=sn-asn64-256 -O2")
+
     def test_authentic_sn_asn64_source_adapter(self):
         from n64dk.match.pipeline import _sn_asn64_source
         adapted = _sn_asn64_source(
             '\t.version\t"01.01"\n\t.text\n\t.type f,@function\nf:\n\tj $31\n\t.size f,.-f\n\t.ident "GCC"\n'
         )
         self.assertEqual(adapted, b"\t.text\r\nf:\r\n\tj $31\r\n")
+
+    def test_authentic_sn_asn64_256_source_adapter_uses_numeric_registers(self):
+        from n64dk.match.pipeline import _sn_asn64_source
+        adapted = _sn_asn64_source(
+            "\t.text\n\tmult $v0,$a3\n\tmfhi $t6\n\tor $v1,$t6,$t7\n\tjr $ra\n",
+            numeric_registers=True,
+        )
+        self.assertEqual(adapted, b"\t.text\r\n\tmult $2,$7\r\n\tmfhi $14\r\n\tor $3,$14,$15\r\n\tjr $31\r\n")
 
     def test_sweep_order(self):
         specs = sweep_specs(["kmc+builtin", "ido5.3"])

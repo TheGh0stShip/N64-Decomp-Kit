@@ -10,7 +10,7 @@ in parallel; `match-permute` runs a random source-permutation search scored by t
 
 | Module | Responsibility |
 |---|---|
-| `toolchain.py` | profiles (KMC GCC 2.7.2, IDO 5.3, IDO 7.1, SN GCC 2.8, modern MIPS binutils), `n64dk.toml` loading |
+| `toolchain.py` | profiles (KMC GCC 2.7.2, IDO 5.3, IDO 7.1, SN GCC 2.8, SN ASN64 2.56, modern MIPS binutils), `n64dk.toml` loading |
 | `pipeline.py` | build pipelines and manifest pseudo flags |
 | `asn64.py` | ASN64-compatible GCC assembly converter for modern GNU as |
 | `normalize.py` | built-in KMC normalizer and external normalizer hooks |
@@ -25,7 +25,8 @@ in parallel; `match-permute` runs a random source-permutation search scored by t
 
 Toolchain directories are looked up in this order: `--toolchain-dir`, `[toolchains]` in
 `n64dk.toml`, `N64DK_TOOLCHAIN`, `<project>/.toolchain`, `./.toolchain`. The default layout
-inside a root is `kmc-gcc-2.7.2/`, `ido5.3/`, `ido7.1/`, `sn-gcc-2.8/` and `mips-binutils/`
+inside a root is `kmc-gcc-2.7.2/`, `ido5.3/`, `ido7.1/`, `sn-gcc-2.8/`,
+`sn-gcc-2.7.2-0001/` and `mips-binutils/`
 (`usr/bin/mips-linux-gnu-as`; a `mips-linux-gnu-as` on `PATH` also works). Binaries are only
 executed, never copied.
 
@@ -73,6 +74,7 @@ is missing, or a conflict makes `consistency.ok` false.
 | KMC GCC 2.7.2 | `-O2 -G0 -mips3 -mgp32 -mfp32` |
 | IDO 5.3 / 7.1 | `-O2 -mips2 -non_shared -G 0` |
 | SN GCC 2.8 | `-O2 -G0 -mcpu=vr4300 -mips3 -mhard-float -meb` |
+| SN ASN64 2.56 (build 0001) | assembler-only profile used with KMC GCC flags |
 
 ## Pipelines
 
@@ -82,12 +84,15 @@ is missing, or a conflict makes `consistency.ok` false.
 | `kmc+builtin` | GCC `-S` -> built-in normalizer (assembler reordering off, delay-slot `nop`s) -> KMC `as` |
 | `kmc+as` | GCC `-S` -> KMC `as` with its own reordering |
 | `kmc+asn64` | GCC `-S` -> ASN64 converter -> modern GNU as `-march=vr4300 -mabi=32 -EB -G0 --no-pad-sections -mips3` |
+| `kmc+sn-asn64` | GCC `-S` -> authentic SN ASN64 2.81 -> `psyq-obj-parser` through `wibo` |
+| `kmc+sn-asn64-256` | GCC `-S` -> authentic SN ASN64 2.56 (build 0001) -> `psyq-obj-parser` through `wibo`; register aliases are converted to the numeric spelling this assembler accepts |
 | `ido5.3`, `ido7.1` | `cc -c` (run in a private directory: IDO's `uld` pass writes `<stem>.u` into the working directory) |
 | `sn` | host `cpp` -> `cc1n64.exe` -> `asn64.exe` -> `psyq-obj-parser` through `wibo` |
 | `as` | assembly source -> KMC `as` |
 
 Assemblers always run at `-G0`; small-data placement is the compiler's `-G`. Manifest pseudo
-flags: `--assembler=asn64`, `--section-base=SEC:ADDR`, `--symbol=NAME:ADDR`,
+flags: `--assembler=asn64`, `--assembler=sn-asn64`, `--assembler=sn-asn64-256`,
+`--section-base=SEC:ADDR`, `--symbol=NAME:ADDR`,
 `--normalizer-X` (passed to the hook as `--X`), `--section-size=SEC:SIZE` (bytes of a data
 section the unit owns; object padding beyond it must be zero and is not compared) and
 `--foreign-symbol=NAME:ADDR` (as `--symbol=`, for an address-spelled name such as `D_803AD994`

@@ -1633,7 +1633,7 @@ n64dk manifest-verify [--rom ROM] [--project PROJECT] [--config CONFIG] [--toolc
 Build a source with an original toolchain and compare it relocated against the ROM
 
 ```text
-n64dk match source [--rom ROM] [--project PROJECT] [--config CONFIG] [--toolchain-dir TOOLCHAIN_DIR] [--symbols SYMBOLS] [--include INCLUDE] [--normalizer NORMALIZER] [--vram-delta VRAM_DELTA] [--image-name IMAGE_NAME] [--jobs JOBS] [--addr ADDR] [--size SIZE] [--pipeline {kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+sn-asn64,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as,rsp-as}] [--flags FLAGS] [--sweep] [--pipelines PIPELINES] [--all] [--extended-flags] [--no-infer] [--lines LINES]
+n64dk match source [--rom ROM] [--project PROJECT] [--config CONFIG] [--toolchain-dir TOOLCHAIN_DIR] [--symbols SYMBOLS] [--include INCLUDE] [--normalizer NORMALIZER] [--vram-delta VRAM_DELTA] [--image-name IMAGE_NAME] [--jobs JOBS] [--addr ADDR] [--size SIZE] [--pipeline {kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+sn-asn64,kmc+sn-asn64-256,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as,rsp-as}] [--flags FLAGS] [--sweep] [--pipelines PIPELINES] [--all] [--extended-flags] [--no-infer] [--lines LINES]
 ```
 
 | argument | value | required | default | description |
@@ -1651,7 +1651,7 @@ n64dk match source [--rom ROM] [--project PROJECT] [--config CONFIG] [--toolchai
 | `--jobs` | `JOBS` |  |  | parallel builds (default: CPU count) |
 | `--addr` | `ADDR` |  |  | VRAM of the unit's .text (hex; default: search the ROM for the compiled code) |
 | `--size` | `SIZE` |  |  | text size in bytes (hex; default: compiled size) |
-| `--pipeline` | `{kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+sn-asn64,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as,rsp-as}` |  |  | build pipeline (default: first available) |
+| `--pipeline` | `{kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+sn-asn64,kmc+sn-asn64-256,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as,rsp-as}` |  |  | build pipeline (default: first available) |
 | `--flags` | `FLAGS` |  |  | compiler flags (default: the toolchain profile's standard flags) |
 | `--sweep` |  |  |  | search pipelines x flags x rodata placement for the first exact configuration |
 | `--pipelines` | `PIPELINES` |  |  | comma-separated pipelines for --sweep (default: all available) |
@@ -1870,7 +1870,7 @@ n64dk match-matrix session_id matrix [--project PROJECT] [--state-root STATE_ROO
 Random AST permutation search scored by the relocated instruction diff
 
 ```text
-n64dk match-permute source [--rom ROM] [--project PROJECT] [--config CONFIG] [--toolchain-dir TOOLCHAIN_DIR] [--symbols SYMBOLS] [--include INCLUDE] [--normalizer NORMALIZER] [--vram-delta VRAM_DELTA] [--image-name IMAGE_NAME] [--jobs JOBS] --addr ADDR [--size SIZE] [--function FUNCTION] [--pipeline {kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+sn-asn64,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as,rsp-as}] [--flags FLAGS] [--iterations ITERATIONS] [--seed SEED] [--max-mutations MAX_MUTATIONS] [--temperature TEMPERATURE] [--islands ISLANDS] [--keep KEEP] [--out OUT] [--replay-log REPLAY_LOG] [--proposal-log PROPOSAL_LOG] [--parent-score PARENT_SCORE]
+n64dk match-permute source [--rom ROM] [--project PROJECT] [--config CONFIG] [--toolchain-dir TOOLCHAIN_DIR] [--symbols SYMBOLS] [--include INCLUDE] [--normalizer NORMALIZER] [--vram-delta VRAM_DELTA] [--image-name IMAGE_NAME] [--jobs JOBS] --addr ADDR [--size SIZE] [--function FUNCTION] [--pipeline {kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+sn-asn64,kmc+sn-asn64-256,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as,rsp-as}] [--flags FLAGS] [--iterations ITERATIONS] [--seed SEED] [--max-mutations MAX_MUTATIONS] [--temperature TEMPERATURE] [--islands ISLANDS] [--keep KEEP] [--out OUT] [--replay-log REPLAY_LOG] [--proposal-log PROPOSAL_LOG] [--parent-score PARENT_SCORE]
 ```
 
 | argument | value | required | default | description |
@@ -1889,7 +1889,7 @@ n64dk match-permute source [--rom ROM] [--project PROJECT] [--config CONFIG] [--
 | `--addr` | `ADDR` | yes |  | VRAM of the unit's .text (hex) |
 | `--size` | `SIZE` |  |  | text size (hex) |
 | `--function` | `FUNCTION` |  |  | C name of the function to permute (default: the one at --addr) |
-| `--pipeline` | `{kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+sn-asn64,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as,rsp-as}` |  |  |  |
+| `--pipeline` | `{kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+sn-asn64,kmc+sn-asn64-256,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as,rsp-as}` |  |  |  |
 | `--flags` | `FLAGS` |  |  |  |
 | `--iterations` | `ITERATIONS` |  | `200` |  |
 | `--seed` | `SEED` |  |  |  |
@@ -1981,7 +1981,7 @@ n64dk match-session-prepare-winner session_id output_dir [--state-root STATE_ROO
 Start a persistent standalone matching session
 
 ```text
-n64dk match-session-start source [--source-name SOURCE_NAME] [--rom ROM] [--project PROJECT] [--config CONFIG] [--toolchain-dir TOOLCHAIN_DIR] [--symbols SYMBOLS] [--include INCLUDE] [--normalizer NORMALIZER] [--vram-delta VRAM_DELTA] [--image-name IMAGE_NAME] [--jobs JOBS] [--addr ADDR] [--size SIZE] [--pipeline {kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+sn-asn64,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as,rsp-as}] [--flags FLAGS] [--no-infer] [--state-root STATE_ROOT] [--details] [--strict-entry] [--summary-only] [--best-only] [--best-details] [--candidate CANDIDATE] [--exact-only]
+n64dk match-session-start source [--source-name SOURCE_NAME] [--rom ROM] [--project PROJECT] [--config CONFIG] [--toolchain-dir TOOLCHAIN_DIR] [--symbols SYMBOLS] [--include INCLUDE] [--normalizer NORMALIZER] [--vram-delta VRAM_DELTA] [--image-name IMAGE_NAME] [--jobs JOBS] [--addr ADDR] [--size SIZE] [--pipeline {kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+sn-asn64,kmc+sn-asn64-256,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as,rsp-as}] [--flags FLAGS] [--no-infer] [--state-root STATE_ROOT] [--details] [--strict-entry] [--summary-only] [--best-only] [--best-details] [--candidate CANDIDATE] [--exact-only]
 ```
 
 | argument | value | required | default | description |
@@ -2000,7 +2000,7 @@ n64dk match-session-start source [--source-name SOURCE_NAME] [--rom ROM] [--proj
 | `--jobs` | `JOBS` |  |  | parallel builds (default: CPU count) |
 | `--addr` | `ADDR` |  |  | VRAM of the unit's .text (hex) |
 | `--size` | `SIZE` |  |  | text size in bytes (hex) |
-| `--pipeline` | `{kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+sn-asn64,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as,rsp-as}` |  |  |  |
+| `--pipeline` | `{kmc+hook,kmc+builtin,kmc+as,kmc+asn64,kmc+sn-asn64,kmc+sn-asn64-256,kmc+atload,kmc+atmacro,kmc+asg,kmc+gas,ido5.3,ido7.1,sn,as,gnu-as,rsp-as}` |  |  |  |
 | `--flags` | `FLAGS` |  |  |  |
 | `--no-infer` |  |  |  |  |
 | `--state-root` | `STATE_ROOT` |  |  | session store (default: <project>/.n64dk/match-sessions) |

@@ -7,7 +7,7 @@ flags.  Paths come from ``n64dk.toml``::
     [toolchains]
     root = ".toolchain"                 # directory holding the default layout below
     kmc = ".toolchain/kmc-gcc-2.7.2"    # optional per-toolchain overrides
-    ido53 = "..."; ido71 = "..."; sn = "..."; binutils = "..."
+    ido53 = "..."; ido71 = "..."; sn = "..."; sn256 = "..."; binutils = "..."
 
     [match]
     include = ["include"]
@@ -32,6 +32,7 @@ LAYOUT = {
     "ido53": "ido5.3",
     "ido71": "ido7.1",
     "sn": "sn-gcc-2.8",
+    "sn256": "sn-gcc-2.7.2-0001",
     "binutils": "mips-binutils",
 }
 
@@ -54,6 +55,10 @@ PROFILES: dict[str, Profile] = {
     "sn": Profile("sn", "SN GCC 2.8", "sn",
                   ("-O2", "-G0", "-mcpu=vr4300", "-mips3", "-mhard-float", "-meb"),
                   ("wibo", "cc1n64.exe", "asn64.exe", "psyq-obj-parser"), ("gcc",)),
+    # This profile is assembler-only: the kmc+sn-asn64-256 lane deliberately keeps the KMC
+    # compiler and feeds its assembly to the preserved build-0001 ASN64 2.56 executable.
+    "sn256": Profile("sn256", "SN ASN64 2.56 (build 0001)", "sn",
+                     (), ("wibo", "asn64.exe", "psyq-obj-parser")),
 }
 
 
