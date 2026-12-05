@@ -40,6 +40,25 @@ class MovedRomTest(unittest.TestCase):
         self.assertIn("N64DK_ROM_DIRS", str(raised.exception))
         self.assertIn(hashlib.sha1(self.rom).hexdigest(), str(raised.exception))
 
+    def test_missing_build_does_not_resolve_to_the_reference_rom(self):
+        reference = self.roms / "Game (USA).z64"
+        reference.write_bytes(self.rom)
+        with (self.proj / "n64dk.toml").open("a") as config:
+            config.write('\n[images.rebuilt]\npath = "build/rebuilt.z64"\nvram_delta = 0x80000000\n')
+        with mock.patch.dict(os.environ, {"N64DK_ROM_DIRS": str(self.roms)}):
+            self.assertEqual(images.resolve(self.proj, "main").path, reference)
+            with self.assertRaisesRegex(images.ImageError, r"build/rebuilt\.z64"):
+                images.resolve(self.proj, "rebuilt")
+
+    def test_explicit_reference_resolves_from_sibling_of_project(self):
+        config = self.proj / "n64dk.toml"
+        config.write_text('[match]\nrom = "reference.z64"\n'
+                          '[images.main]\npath = "reference.z64"\nvram_delta = 0x7FFFF400\n')
+        reference = self.proj.parent / "Game (USA).z64"
+        reference.write_bytes(self.rom)
+        with mock.patch.dict(os.environ, {"N64DK_ROM_DIRS": ""}):
+            self.assertEqual(images.resolve(config, "main").path, reference)
+
 
 if __name__ == "__main__":
     unittest.main()

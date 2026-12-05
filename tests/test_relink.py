@@ -155,6 +155,17 @@ class RelinkTest(unittest.TestCase):
         self.assertEqual(report["level_blockers"], [])
         self.assertTrue(report["level"].startswith("3 (pinned relink) for image main"))
 
+    def test_empty_function_object_is_a_raw_stand_in(self):
+        empty = rl.write_elf([(".text", b"", ALLOC | EXEC, 4, 0)])
+        objects = {"func_80000400.c": object_a(), "func_80000410.s": object_b(), "func_80000420.s": empty}
+        fx = Fixture(self.root, units(c_linked=True), objects=objects)
+        report = fx.run()
+        self.assertEqual(report["outcome"], "identical")
+        self.assertEqual(report["coverage"]["raw-unit"], 8)
+        self.assertEqual(report["units"]["raw_members_by_reason"], {"no-text": 1})
+        self.assertTrue(any("raw stand-ins" in blocker for blocker in report["level_blockers"]))
+        self.assertTrue(report["level"].startswith("unchanged"))
+
     def test_receipt_owned_section_size_leaves_unowned_tail_as_extracted_data(self):
         rows = units()
         rows[0]["owned_sections"] = {".data": 4}

@@ -430,9 +430,13 @@ def build_targets(units: list[Target], project: Path, build: Path, cfg, build_fn
         try:
             spec = split_flags(flags, t.pipeline)
             data = Path(build_fn(source, spec, cfg, build / "work" / f"{number + 1:04d}")).read_bytes()
-            Elf(data)
+            elf = Elf(data)
         except Exception as error:              # noqa: BLE001 - a unit that does not build is a reported raw stand-in
             t.reason, t.reason_code = f"does not build: {str(error)[-300:]}", "build-failed"
+            continue
+        if t.members and not any(section.name == ".text" and section.size and section.type != SHT_NOBITS
+                                 for section in elf.sections):
+            t.reason, t.reason_code = "object emits no .text bytes for its functions", "no-text"
             continue
         t.pins.update(spec.symbols)
         t.bases.update(spec.section_bases)

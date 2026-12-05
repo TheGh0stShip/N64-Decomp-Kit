@@ -15,6 +15,9 @@ A project declares its images in ``n64dk.toml``::
 ``resolve`` fails closed: an unknown name is never treated as a file name, an alias shared by
 several images is an error.  ``explain`` reports every coordinate system for one address and
 refuses to pick an image when several map the same VRAM and none was named.
+
+The project survey's SHA-1 can relocate a missing image when its path is the ROM in
+``[match].rom`` or, without that setting, the project's top-level ``baserom``.
 """
 from __future__ import annotations
 
@@ -46,6 +49,7 @@ class ImageSpec:
     delta_source: str = "declared"
     _data: bytes | None = None
     _rows: list | None = None
+    surveyed_rom: bool = False
 
     def load(self) -> bytes:
         if self._data is None:
@@ -121,6 +125,7 @@ def load_registry(project) -> dict[str, ImageSpec]:
     config = project / "n64dk.toml" if project.is_dir() else project
     root = config.parent
     data = tomllib.loads(config.read_text()) if config.exists() else {}
+    reference_rom = (data.get("match") or {}).get("rom")
     out = {}
     for name, table in (data.get("images") or {}).items():
         if isinstance(table, str):                         # short form: name = "path"
@@ -129,6 +134,11 @@ def load_registry(project) -> dict[str, ImageSpec]:
         image_path = table.get("composite") or table.get("path") or table.get("raw") or table.get("rom")
         if not image_path:
             raise ImageError(f"[images.{name}] has no path")
+        path = root / image_path
+        surveyed_rom = path.suffix.lower() in ROM_SUFFIXES and (
+            path == root / reference_rom if reference_rom
+            else path.parent == root and path.stem.lower() == "baserom"
+        )
         manifests = []
         for pattern in table.get("manifests", []):
             hits = sorted(root.glob(pattern)) if any(c in str(pattern) for c in "*?[") else [root / pattern]
@@ -138,7 +148,7 @@ def load_registry(project) -> dict[str, ImageSpec]:
         declared_delta = _int(table["vram_delta"]) if "vram_delta" in table else None
         mapped_delta = _catalogue_delta(catalogue, shift) if catalogue and declared_delta is None else None
         out[name] = ImageSpec(
-            name, root / image_path,
+            name, path,
             declared_delta if declared_delta is not None else mapped_delta,
             catalogue,
             shift,
@@ -147,7 +157,8 @@ def load_registry(project) -> dict[str, ImageSpec]:
             list(table.get("aliases", [])),
             tuple(_int(x) for x in table["extent"]) if table.get("extent") else None,
             "declared" if declared_delta is not None else
-            ("catalogue section map" if mapped_delta is not None else "declared"))
+            ("catalogue section map" if mapped_delta is not None else "declared"),
+            surveyed_rom=surveyed_rom)
     return out
 
 
@@ -197,8 +208,10 @@ def find_rom(project, sha1: str, limit: int = 400) -> Path | None:
 def _present(spec: ImageSpec, project) -> ImageSpec:
     if spec.path.is_file():
         return spec
-    sha1 = recorded_rom_sha1(project)
-    found = find_rom(project, sha1) if sha1 and spec.path.suffix.lower() in ROM_SUFFIXES else None
+    project = Path(project)
+    root = project if project.is_dir() else project.parent
+    sha1 = recorded_rom_sha1(root) if spec.surveyed_rom else None
+    found = find_rom(root, sha1) if sha1 else None
     if found is not None:
         import dataclasses
         return dataclasses.replace(spec, path=found)
