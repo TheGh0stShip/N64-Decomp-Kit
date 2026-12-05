@@ -165,7 +165,21 @@ def _draft_inputs(args):
     for path in args.jump_tables:
         tables.update(_jump_tables_tsv(path, data, args.vram_delta, args.addr, args.addr + size))
     if not args.no_auto_jump_tables:
-        for address, targets in m2c_bridge.find_jump_tables(data, args.vram_delta, args.addr, size):
+        behind = []
+        for item in getattr(args, "also", ()):
+            path, raw_delta = item.rsplit(":", 1)
+            path = Path(path).expanduser()
+            if not path.is_absolute() and (Path(args.project) / path).is_file():
+                path = Path(args.project) / path
+            delta = _int(raw_delta)
+            companion = path.read_bytes()
+            first = max(args.addr, delta)
+            last = min(args.addr + size, delta + len(companion))
+            if first < last and data[first - args.vram_delta:last - args.vram_delta] != (
+                    companion[first - delta:last - delta]):
+                raise ValueError(f"{path}: companion image disagrees with target code at 0x{first:08X}")
+            behind.append((companion, delta))
+        for address, targets in m2c_bridge.find_jump_tables(data, args.vram_delta, args.addr, size, also=behind):
             tables.setdefault(address, targets)
     return data[off:off + size], names, name, sorted(tables.items())
 
@@ -277,6 +291,8 @@ def _m2c_args(p):
     p.add_argument("--symbols", action="append", default=[], help="catalogue/symbol file for names (repeatable)")
     p.add_argument("--jump-tables", action="append", default=[], metavar="TSV",
                    help="jump_tables.tsv from `functions --out` (repeatable)")
+    p.add_argument("--also", action="append", default=[], metavar="IMAGE:VRAM_DELTA",
+                   help="companion image for automatic tables outside the primary image")
     p.add_argument("--no-auto-jump-tables", action="store_true",
                    help="do not recover jump tables from the function's jr dispatches")
     p.add_argument("--m2c", help=f"m2c executable, m2c.py, source checkout or command (default: ${m2c_bridge.ENV_VAR}, "

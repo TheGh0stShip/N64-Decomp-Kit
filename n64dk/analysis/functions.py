@@ -136,6 +136,9 @@ class Image:
     def __contains__(self, v: int) -> bool:
         return self.vram <= v < self.end
 
+    def has_word(self, v: int) -> bool:
+        return self.vram <= v and v + 4 <= self.end
+
     def word(self, v: int) -> int:
         return struct.unpack_from(">I", self.data, v - self.vram)[0]
 
@@ -404,7 +407,9 @@ class Analyser:
         targets = []
         for i in range(count or MAX_TABLE):
             a = address + 4 * i
-            if a + 4 > img.end:
+            if not img.has_word(a):
+                if count:
+                    return None
                 break
             t = img.word(a)
             if t % 4 or not (start <= t < self.text_hi):

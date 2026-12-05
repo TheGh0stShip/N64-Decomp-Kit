@@ -259,6 +259,10 @@ class _Layered(fa.Image):
     def __contains__(self, v: int) -> bool:
         return self.vram <= v < self.end or self._layer(v) is not None
 
+    def has_word(self, v: int) -> bool:
+        layer = self._layer(v)
+        return super().has_word(v) if layer is None else layer.has_word(v)
+
     def word(self, v: int) -> int:
         layer = self._layer(v)
         return super().word(v) if layer is None else layer.word(v)
