@@ -20,6 +20,9 @@ The blocks use shell variables; set the ones a block mentions:
 | `SOURCE` | a C source tree of the title (for example a public decompilation) |
 | `TOOLCHAIN` | the toolchain root holding the original compilers (`n64dk compilers`) |
 | `RECEIPT` | one proof receipt file (`issue-receipts` writes them) |
+| `CANDIDATE` | a candidate C file |
+| `IMAGE` | the candidate's project image name |
+| `FUNCTION` | the candidate's function name or linked address |
 
 ## Troubleshooting and doctor
 
@@ -59,6 +62,27 @@ launches builds, so it is slow):
 ```sh
 n64dk doctor --project . --profile matching --skip-functional
 ```
+
+## Trace a late branch or return mismatch
+
+Request the second scheduling, second jump optimization and delayed-branch dumps together.
+Compare the same instruction UIDs across `.sched2` and `.jump2` to see whether two return
+paths still have separate instructions. Inspect `.dbr` to see which instructions were placed
+in delay slots and which were copied. This keeps a jump optimization from being attributed to
+the later delay-slot pass.
+
+<!-- example: fixture=project requires=project,compiler id=kmc-branch-trace -->
+```sh
+n64dk --format json agent-tools regdump "$CANDIDATE" JRd --project "$PROJECT" \
+    --image "$IMAGE" --function "$FUNCTION" --pipe kmc+asn64
+```
+
+If a candidate shrinks when the compiler shares a return, try a diagnostic that changes only
+one return expression. In Madden's reverse-audio search, writing the signed and nonnegative
+cases explicitly preserved both sign extensions and the retail delay words. The new branch
+and conversion made that control eight bytes longer. Compare the complete relocated routine
+before giving source credit. To test whether a changed search still selects the same values,
+run its actual lookup routine and tables where available and compare call arguments and results.
 
 ## Bare-ROM run
 
