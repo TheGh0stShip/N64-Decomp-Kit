@@ -16,6 +16,14 @@
 - When the retail branch computes a subobject address in its delay slot, try reading the branch's flag
   into a local before computing the address. This preserves the dependency between the flag load and
   the branch and can reproduce the original lifetime of the subobject pointer in ordinary C.
+- Check the compiler's assembly before changing C for an indexed-symbol load. The same instruction
+  can expand through the destination register in one assembler lane and through `$at` in another.
+- When a pointer parameter stays live during local aggregate initialization, put the typed alias
+  assignment after the initializers and check the first call's delay slot. For multidimensional
+  arrays, try a correctly typed pointer to the row and keep indices live across the edits that share them.
+- Compare the tails of neighboring switch cases or branches. Writing each real branch's stores in its
+  own scope can let GCC merge identical tails. A local holding a branch's calculated flag value can
+  also keep two semantically distinct paths from being merged too early.
 - Display-list code matches when written with the SDK's `Gfx` type and macros as the SDK expands them, one
   block-scoped command pointer per command.
 - Before typing a global, check its type in the project's matched sources (`neighbours`): an `lh` of an s32
