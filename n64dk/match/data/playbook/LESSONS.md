@@ -169,3 +169,11 @@ can keep jump threading from combining two source paths. The Madden resident com
 worker then reproduced exactly with stock flags. For the font-width routine, using a distinct
 cursor and assigning the signed halfword glyph before subtracting the ASCII base kept both
 entry and loop code exact in the two available assemblers.
+
+When a memory store moves across independent-looking loads only in KMC's
+second scheduling pass, compare the RTL memory flags. The byte cursor in
+Madden's two packed glyph-line renderers was declared const in the near
+match, and KMC marked its reads `/u` (unchanging). The runtime API supplies
+writable font storage. A mutable cursor reads the same bytes and preserves
+the retail palette-store order with stock compiler flags. Compare the
+caller and storage ownership before changing the qualification.
