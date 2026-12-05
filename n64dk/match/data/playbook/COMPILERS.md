@@ -94,6 +94,13 @@ those). Try both lanes for every function; a unit already covered by an assembly
   options independently. The Overlay 5 resource initializer matched with a
   one-slot pointer array and both options disabled. A volatile qualifier is
   justified by the object's semantics and needs separate evidence.
+- When a store-based clamp uses a branch delay slot to compare the current
+  value with the lower bound, check which paths actually write the field.
+  The reversed-bound path and the below-range path can share a single
+  lower-bound store, while an in-range value leaves the field untouched.
+  A local snapshot taken only after checking the bounds can feed both value
+  comparisons and avoid a duplicate load. Check equality at both bounds,
+  reversed bounds, and the register operands before treating the clamp as exact.
 - `-fno-expensive-optimizations` can also retain masks and change scheduling.
   `-O0` commonly uses `$fp` frames and places locals on the stack.
 - A signed 32-by-32 multiply followed by a 16-bit rescale can come from a
