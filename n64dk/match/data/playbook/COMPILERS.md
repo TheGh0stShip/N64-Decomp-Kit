@@ -64,6 +64,11 @@ those). Try both lanes for every function; a unit already covered by an assembly
   recovered the original temporary register. Compare `.lreg` and the
   per-function conflicts in `gcc27-regalloc --global-dump` before changing
   optimization flags.
+- A narrow flag and its promoted copy can keep one extraction live across a
+  branch. In a matching penalty update, a `u16` direction feeds the XOR on
+  one path, and a separate `s32` initialized from it feeds the test on the
+  other. The compiler shares the load and extraction and retains the retail
+  registers and delay slot. Verify any companion switch table along with text.
 - Build identified upstream libraries with their original headers and macros
   before reducing a routine to a standalone source. IJG 6a's colormap
   initializer needed the trace macros' comma expression and statement block
