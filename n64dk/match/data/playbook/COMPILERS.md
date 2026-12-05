@@ -22,8 +22,12 @@ those). Try both lanes for every function; a unit already covered by an assembly
 - Cross-jumping: identical tails are merged after register allocation. Two `if`s with the same ending become
   one test: write two ifs, not a ternary or a combined condition. A call repeated per branch (argument set up in
   each predecessor) was written per branch; each copy still counts toward the saved-register choice.
-  Give each switch case its own temporaries when the target keeps tails apart. Block order follows source
-  order: write cases in the order of their code (jump-table targets).
+  Use case-local temporaries to vary register lifetimes, then inspect which tails cross-jumping merges.
+  A KMC script interpreter matches with each case writing its result and advancing its cursor before
+  the break. Its negative division case enters the middle of the positive case's divide sequence.
+  Moving the negation onto the numerator exposes the shared instructions. This rewrite requires that
+  the signed numerator can be negated without overflow and the divisor is nonzero.
+  Block order follows source order: write cases in the order of their code (jump-table targets).
 - Struct-member globals (MEM_IN_STRUCT_P): stores to scalar globals may pass stores through struct pointers in
   scheduling; when the target keeps source order, the globals are members of one struct or one array
   (`extern struct S D_x; D_x.a = ...`, `extern s32 D_x[4];`). Neighbouring globals loaded/stored strictly in order
