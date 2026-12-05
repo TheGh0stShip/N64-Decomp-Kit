@@ -51,6 +51,11 @@
   against the same physical overlay and check that it actually emits the same relocation family.
   Reused virtual addresses can refer to different objects in different overlays. Keep the
   binding on the consuming unit and re-link the complete window with its checked-in inputs.
+- For an uninitialized buffer passed to an SDK routine, trace the whole call including its
+  delay slot. When the call resolves to a matched SDK routine, use its declared argument types
+  and the actual size or count to establish the referenced storage. A call to
+  `osCreateMesgQueue(queue, buffer, 1)`, with another matched consumer of that queue, supports
+  an `OSMesgQueue` and a one-entry `OSMesg` buffer.
 - Before changing local lifetimes to fix a register-only diff, check the caller and callee together. Read
   argument setup through the call's delay slot and compare it with the registers the callee reads before
   assigning them. Restoring a missing argument can recover the caller's register allocation. Removing
