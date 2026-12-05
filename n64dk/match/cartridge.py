@@ -35,15 +35,45 @@ def _hex(value) -> int:
     return int(str(value), 16) if isinstance(value, str) else int(value)
 
 
-def code_segments(init_project: Path) -> list[dict]:
-    """The survey's compressed or copied code segments (name, rom, rom_end, codec)."""
+def program_layout(init_project: Path) -> tuple[dict, list[dict]]:
+    """Return declared ROM segment placements and the survey's unresolved program candidates."""
     path = Path(init_project) / "survey" / "layout.json"
+    if not path.is_file():
+        path = Path(init_project) / "layout.json"
     try:
         layout = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return []
-    return [{"name": item["name"], "rom": _hex(item["rom"]), "rom_end": _hex(item["rom_end"]),
-             "codec": item.get("codec")} for item in layout.get("code_segments") or [] if item.get("name")]
+    except FileNotFoundError:
+        return {}, []
+    except (OSError, ValueError) as error:
+        raise rl.RelinkError(f"{path}: cannot read the program layout: {error}") from error
+    try:
+        segments = {item["name"]: {"rom": _hex(item["rom"]), "rom_end": _hex(item["rom_end"]), "codec": item.get("codec")}
+                    for item in layout.get("code_segments") or []}
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        raise rl.RelinkError(f"{path}: invalid program segment: {error}") from error
+    return segments, layout.get("code_not_placed") or []
+
+
+def extract_program_segment(rom: bytes, segment: dict) -> bytes:
+    """Decode one surveyed physical program slice without making an extracted image file."""
+    import zlib
+    from ..assets.codecboundary import default_decoder
+
+    start, end = segment["rom"], segment["rom_end"]
+    if not 0 <= start < end <= len(rom):
+        raise rl.RelinkError(f"declared program range 0x{start:X}..0x{end:X} is outside the cartridge")
+    stored = rom[start:end]
+    codec = segment.get("codec")
+    if not codec:
+        return stored
+    decode = default_decoder(codec)
+    if decode is None:
+        raise rl.RelinkError(f"no decoder for declared program codec {codec!r}")
+    try:
+        payload, _consumed = decode(stored)
+    except (ValueError, OSError, zlib.error) as error:
+        raise rl.RelinkError(f"cannot decode program at ROM 0x{start:X} with {codec}: {error}") from error
+    return payload
 
 
 def assemble(rom: bytes, parts: list[dict]) -> tuple[bytes, list[str]]:
@@ -71,7 +101,7 @@ def relink_cartridge(project_tree, init_project, build, *, rom: bytes, images: d
     from ..assets import codecboundary as cb
     build = Path(build)
     build.mkdir(parents=True, exist_ok=True)
-    segments = {item["name"]: item for item in code_segments(init_project)}
+    segments, unplaced = program_layout(init_project)
     parts, per_image, linked_source = [], {}, {"text": 0, "data": 0}
     for name, (data, delta, is_rom) in sorted(images.items()):
         report = relink_fn(project_tree, name, build / name, data=data, delta=delta, is_rom=is_rom, cfg=cfg,
@@ -158,7 +188,7 @@ def relink_cartridge(project_tree, init_project, build, *, rom: bytes, images: d
     differing = sum(1 for a, b in zip(cartridge, rom) if a != b)
     missing_segments = sorted(segments.keys() - per_image.keys())
     program_rebuilt = (
-        differing == 0 and linked_source["text"] > 0 and not missing_segments
+        differing == 0 and linked_source["text"] > 0 and not missing_segments and not unplaced
         and all(not row["program_rebuild_blockers"] for row in per_image.values())
     )
     report = {
@@ -176,6 +206,7 @@ def relink_cartridge(project_tree, init_project, build, *, rom: bytes, images: d
         "compressed_exactly_repacked_bytes": by_class["repacked"],
         "declared_program_rebuilt": program_rebuilt,
         "missing_program_segments": missing_segments,
+        "unplaced_program_candidates": unplaced,
         "translation_units_reconstructed": "not measured (original unit boundaries are not part of this check)",
         "images": per_image,
     }

@@ -30,3 +30,7 @@ coverage of every declared program segment, zero preserved bytes inside the prog
 exact repacking of any compressed program segments. Inspect `CARTRIDGE.json` for individual image
 blockers. The gate covers the configured program inventory. Whole-title acceptance also requires
 an audited inventory, source provenance, and an explicit policy for header and asset inputs.
+
+When `--rom` supplies the cartridge, the relinker can decode a missing program image directly
+from a surveyed ROM range with a known codec and a declared load address. Unplaced code candidates
+recorded by the survey appear in `unplaced_program_candidates` and block the strict gate.

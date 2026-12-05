@@ -114,14 +114,16 @@ def relink_cartridge(args):
         return _refuse(f"{args.project}: {error}")
     rom_override = getattr(args, "rom", None)
     reference = None
+    segments = {}
     if rom_override:
         cartridge_paths = {Path(spec.path).resolve() for spec in registry.values()
                            if Path(spec.path).suffix.lower() in pg.ROM_SUFFIXES}
-        if len(cartridge_paths) != 1:
-            return _refuse("--rom requires the registry to name one cartridge path")
+        if len(cartridge_paths) > 1:
+            return _refuse("--rom cannot replace multiple distinct cartridge paths")
         try:
             reference = Rom.load(rom_override)
-        except (OSError, ValueError) as error:
+            segments, _unplaced = cart.program_layout(project_root)
+        except (OSError, ValueError, rl.RelinkError) as error:
             return _refuse(error)
         expected = imagemod.recorded_rom_sha1(project_root)
         if expected and expected != reference.sha1 and not args.any_rom:
@@ -138,15 +140,17 @@ def relink_cartridge(args):
                 from ..match.engine import Target
                 delta = spec.vram_delta if spec.vram_delta is not None else Target.from_rom(reference).delta
                 images[name] = (reference.data, delta, is_rom)
+            elif reference is not None and name in segments and not spec.path.is_file() and spec.vram_delta is not None:
+                images[name] = (cart.extract_program_segment(reference.data, segments[name]), spec.vram_delta, False)
             else:
                 images[name] = (spec.load(), spec.delta, is_rom)
-        except (OSError, ValueError, LookupError) as error:
+        except (OSError, ValueError, LookupError, rl.RelinkError) as error:
             return _refuse(error)
         if is_rom and rom_spec is None:
             rom_spec = spec
-    if rom_spec is None:
+    if rom_spec is None and reference is None:
         return _refuse("the project registers no ROM image")
-    rom = images[rom_spec.name][0]
+    rom = reference.data if reference is not None else images[rom_spec.name][0]
     cfg = load_config(project_root, config, args.toolchain_dir)
     try:
         digest = reference.sha1 if reference is not None else hashlib.sha1(Path(rom_spec.path).read_bytes()).hexdigest()

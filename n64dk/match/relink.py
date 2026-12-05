@@ -585,10 +585,12 @@ def plan(units: list[Target], objects: dict[int, bytes], extent: tuple[int, int]
             placed[sec.index] = (base, how)
         local_refs: set[int] = set()
         for index, (_base_address, how) in placed.items():
-            if how == "scratch":
-                continue
             for _offset, rtype, sidx, _addend in elf.relocations(elf.sections[index]):
                 sym = elf.symbols[sidx]
+                if sym.section == SHN_UNDEF and sym.bind in (1, 2) and sym.name:
+                    needed.add(sym.name)
+                if how == "scratch":
+                    continue
                 out.uses_gp = out.uses_gp or rtype in GP_RELATIVE
                 if 0 < sym.section < len(elf.sections):
                     local_refs.add(sym.section)
@@ -608,10 +610,7 @@ def plan(units: list[Target], objects: dict[int, bytes], extent: tuple[int, int]
             out.pieces.append(Piece(f".p{len(out.pieces) + 1:05d}", number, t.obj, sec.name, index, base, sec.size,
                                     own, cls, how, nobits, how == "scratch" and index in local_refs))
         for sym in elf.symbols:
-            if not sym.name or sym.bind not in (1, 2):
-                continue
-            if sym.section == SHN_UNDEF:
-                needed.add(sym.name)
+            if not sym.name or sym.bind not in (1, 2) or sym.section == SHN_UNDEF:
                 continue
             if sym.section == SHN_COMMON:
                 commons.setdefault(sym.name, (sym.size, max(1, sym.value)))

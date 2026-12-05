@@ -122,6 +122,36 @@ class CartridgeTest(unittest.TestCase):
         self.assertIn("SHA-1 is not the one the project describes", stderr.getvalue())
         self.assertFalse((self.root / "build").exists())
 
+    def test_rom_override_supplies_an_unextracted_program_segment(self):
+        import contextlib
+        import io
+        from unittest import mock
+        from n64dk.cli import main
+
+        (self.init / "n64dk.toml").write_text('[images.seg]\npath = "unavailable.bin"\nvram_delta = 0x80100000\n')
+        (self.init / "survey" / "layout.json").write_text(json.dumps({"code_segments": [
+            {"name": "seg", "rom": "0x2000", "rom_end": hex(0x2000 + len(STREAM)), "codec": "zlib"},
+        ]}))
+        supplied = self.root / "reference.z64"
+        supplied.write_bytes(rom_with().ljust(0x101000, b"\0"))
+        with mock.patch.object(cart, "relink_cartridge", return_value={"declared_program_rebuilt": True}) as relink, \
+                contextlib.redirect_stdout(io.StringIO()):
+            status = main(["relink-cartridge", str(self.root / "tree"), "--project", str(self.init),
+                           "--rom", str(supplied), "--build", str(self.root / "build"), "--require-program-rebuild"])
+        self.assertEqual(status, 0)
+        self.assertEqual(relink.call_args.kwargs["images"], {"seg": (SEGMENT, 0x80100000, False)})
+        self.assertFalse((self.init / "unavailable.bin").exists())
+
+    def test_unplaced_program_candidate_blocks_strict_rebuild(self):
+        unplaced = {"rom": "0x1400", "rom_end": "0x1500", "reason": "unresolved load address"}
+        (self.init / "survey" / "layout.json").write_text(json.dumps({"code_not_placed": [unplaced]}))
+        rom = rom_with()
+        report = cart.relink_cartridge(self.root / "tree", self.init, self.root / "build-unplaced", rom=rom,
+                                       images={"main": (rom, 0x80000400 - 0x1000, True)}, relink_fn=Relinks())
+        self.assertTrue(report["rom_sha1_match"])
+        self.assertFalse(report["declared_program_rebuilt"])
+        self.assertEqual(report["unplaced_program_candidates"], [unplaced])
+
 
     def test_an_uncompressed_copied_segment_is_linked_at_its_rom_offset(self):
         rom = bytearray(rom_with())

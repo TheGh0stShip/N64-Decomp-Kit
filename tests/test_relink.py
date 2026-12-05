@@ -210,6 +210,16 @@ class RelinkTest(unittest.TestCase):
         self.assertEqual(report["first_difference"]["image_offset"], "0x0")
         self.assertIn("PROVIDE(missing_function = 0x8FFF0000);", (fx.build / "link.ld").read_text())
 
+    def test_an_unused_undefined_entry_does_not_require_a_pin(self):
+        compiled = rl.write_elf([(".text", words(0x03E00008, 0, 0, 0), ALLOC | EXEC, 16, 0)], [
+            ("func_80000410", 0, 16, ".text", 1, 2), ("unused_sdk_helper", 0, 0, None, 1, 0),
+        ])
+        fx = Fixture(self.root, objects={"func_80000400.c": object_a(), "func_80000410.s": compiled})
+        report = fx.run()
+        self.assertEqual(report["outcome"], "identical")
+        self.assertEqual(report["symbols"]["unresolved"], [])
+        self.assertNotIn("unused_sdk_helper", (fx.build / "link.ld").read_text())
+
     def test_object_definitions_win_over_declared_addresses_and_disagreements_are_listed(self):
         report = Fixture(self.root, symbols="func_80000410 = 0x80000414;\nD_80000430 = 0x80000430;\n").run()
         self.assertEqual(report["outcome"], "identical")
