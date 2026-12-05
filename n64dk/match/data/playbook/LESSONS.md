@@ -20,5 +20,13 @@
 - A byte-identical function whose only open point is an undeclared data address is not finished until it also
   builds with the project's own toolchain: one double load as `ldc1` where retail has a `lwc1` pair is another
   assembler/compiler setting, not a missing symbol.
+- When a KMC `-mfp32` build differs at an `ldc1` or `sdc1` and at branches across that instruction, rerun
+  the same C with the ASN64 `FP32-PAIR` recipe if the project has evidence for it. Compare both builds.
+  Madden's overlay 2 function at `0x800BAE88` changed one double load into two word loads and corrected the
+  branch displacements that crossed the new word. Record the applicable project evidence before crediting
+  the matching recipe.
+- When a batch reproduces the target bytes with undeclared symbols, verify the addresses independently.
+  Madden's initialized-data ledger supplied addresses for libultra queue globals. Loading those declarations
+  made seven functions pass strict verification with the same C source and compiler flags.
 - A function catalogued a few words late (after padding, its prologue left out) looks like a fragment of the
   function before it: check `boundary` and verify the whole function from its prologue, never merge it backward.
