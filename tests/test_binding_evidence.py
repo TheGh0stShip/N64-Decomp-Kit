@@ -4,7 +4,7 @@ import unittest
 from n64dk.elf import Elf, R_MIPS_32
 from n64dk.match.binding_evidence import observe_data_pointers
 from n64dk.match.compare import BindingObservation
-from test_small_data import gp_object
+from tests.test_small_data import gp_object
 
 
 def pointer_section() -> Elf:
