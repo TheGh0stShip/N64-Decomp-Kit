@@ -50,6 +50,12 @@ Historical compiler binaries are not bundled. `n64dk compilers` reports the supp
 installed lanes, missing helpers and checksums; `n64dk compilers --fetch --toolchain-dir DIR`
 can fetch checksum-pinned public packages. Review the reported sources and licensing before use.
 
+The matching pipeline also supports the preserved SN ASN64 2.56 build through
+`kmc+sn-asn64-256`. This lane keeps KMC GCC as the compiler, adapts register aliases for the
+older assembler, and records the assembler choice in generated manifests. See
+[Matching C](docs/matching.md) for the supported compiler/assembler combinations and strict
+verification rules.
+
 ROM images are never part of the repository. Pass a path on the command line; tests and
 fixtures find ROMs through `roms.toml` (ignored by git) or the `N64DK_ROMS` environment
 variable (see [Tests](#tests)).
